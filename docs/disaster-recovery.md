@@ -89,7 +89,7 @@ RTO: 5–10 minutes per service.
 
 **Likelihood:** Uncommon but plausible (failed SSD, failed update).
 
-1. Install Ubuntu 24.04 on a replacement SSD, or restore the weekly system archive onto it
+1. Install Ubuntu 26.04 on a replacement SSD, or restore the weekly system archive onto it
 2. Identify the data disks by serial number and filesystem UUID — never by `sdX` letter — and mount them; never format or repartition them
 3. Apply the security baseline from this repo (`security/ufw-baseline.sh`, fail2ban jail, SSH config, sysctl)
 4. Restore the VPN client state, bring the tunnel up in lockdown mode and verify both exits **before** any download client starts
@@ -102,7 +102,7 @@ RTO: 2–3 hours.
 
 **Likelihood:** Rare, but the reason off-site backup exists.
 
-1. New hardware, fresh Ubuntu 24.04 install
+1. New hardware, fresh Ubuntu 26.04 install
 2. Pull this repo
 3. Pull the encrypted off-site backup via rclone
 4. Decrypt with the rclone crypt keys (stored in a password manager and on paper — *not* on the host)
@@ -135,7 +135,7 @@ Print this out. Keep it with the off-site backup keys.
 - [ ] Identify failure mode (which scenario above)
 - [ ] If A or B: don't reboot anything else until you've understood scope
 - [ ] Pull latest off-site backup metadata to verify it's recent
-- [ ] If new hardware: install Ubuntu 24.04, set static LAN IP
+- [ ] If new hardware: install Ubuntu 26.04, set static LAN IP
 - [ ] Identify data disks by serial/UUID; mount, never format
 - [ ] Clone this repo
 - [ ] Restore `.env` files (encrypted, from off-site)

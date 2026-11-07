@@ -144,7 +144,7 @@ The `ntfy_send` shim in `scripts/lib.sh` reads a Bearer token from `$NTFY_TOKEN`
 
 ## Health layer — periodic safety net
 
-`scripts/healthcheck.sh` runs every 15 minutes and pushes to ntfy on failure. The live version runs 65 checks — containers and their health states, both Mullvad exits, DNS, disk thresholds, backup freshness, certificate age and the public path through the tunnel; the published script is a trimmed version of the same idea.
+`scripts/healthcheck.sh` runs every 15 minutes and pushes to ntfy on failure. The live version runs 64 checks — containers and their health states, both Mullvad exits, DNS, disk thresholds, backup freshness, certificate age and the public path through the tunnel; the published script is a trimmed version of the same idea.
 
 **Uptime Kuma** adds HTTP checks against the services themselves, catching the case where a container reports healthy while the application behind it serves errors. It has no published port and is reached through NPM like everything else.
 

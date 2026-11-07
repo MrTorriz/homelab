@@ -38,7 +38,7 @@ The honest summary of "is this hardware right for the job":
 - **CPU:** more than enough. The 9400F is mid-range Coffee Lake from 2019, and service workloads stay well below 10 % on average.
 - **RAM:** the constraint. 46 containers fit in 16 GB because the services that can balloon (Immich ML and server, Tdarr, Nextcloud, Prometheus and others) carry hard `mem_limit` caps. The swap file absorbs short peaks; another Postgres-backed service would be the point to add memory.
 - **GPU:** the RTX 2060 is overkill for the homelab role (it was bought for gaming) but happens to be ideal for NVENC + CUDA ML. Effectively a free upgrade by virtue of already being there.
-- **Disks:** 4 TB × 2 was sized for personal media; `${MEDIA_DIR}` is at 91 % (2026-10-31) and is the next bottleneck.
+- **Disks:** 4 TB × 2 was sized for personal media; `${MEDIA_DIR}` is at 91 % (2026-11-07) and is the next bottleneck.
 - **No UPS:** identified gap — on the list.
 
 ## Capacity headroom

@@ -34,7 +34,7 @@ The attack surface mapped against [Microsoft's STRIDE model](https://learn.micro
 | **I**nfo disclosure | Web service leaks secrets in logs or error pages | Logs capped at 7d for stdout; secrets never passed as CLI args; `.env` mounted read-only | Application-level leaks still possible — reviewed per-service |
 | **D**enial of service | Brute-force against SSH or web logins | fail2ban watches sshd journal and NPM access logs, bans at the firewall; Cloudflare absorbs volumetric load | Dedicated DDoS against home IP would take the tunnel down but not expose the origin |
 | **D**enial of service | Container or script goes into runaway loop and exhausts resources | `docker_watcher.sh` (systemd) restarts crashlooping containers; hard `mem_limit` on the 21 containers that can balloon; docker-events alerts catch repeated `die`/`oom` | Light services run without caps; a 2 GB swap file is the buffer |
-| **E**levation of privilege | Container escape | `no-new-privileges:true` on every service in `docker/compose.yml` (45/45, verified 2026-10-31 on all 46 live containers); Docker socket reached only via the two proxies, never raw; `privileged: true` on **0** containers — Scrutiny uses `cap_add: [SYS_RAWIO]` + device passthrough instead | 0-day in Docker itself — accepted |
+| **E**levation of privilege | Container escape | `no-new-privileges:true` on every service in `docker/compose.yml` (45/45, verified 2026-11-07 on all 46 live containers); Docker socket reached only via the two proxies, never raw; `privileged: true` on **0** containers — Scrutiny uses `cap_add: [SYS_RAWIO]` + device passthrough instead | 0-day in Docker itself — accepted |
 | **E**levation of privilege | User-level compromise escalates to root | SSH key-only, password auth off; sudo requires password; sudo invocations push a real-time alert; unattended-upgrades patches fast | Phishing of SSH private key — mitigated by passphrase and host isolation |
 
 ## Layers
@@ -77,10 +77,10 @@ The kill-switch is verifiable, not aspirational — `vpn-killswitch-check.sh` as
 
 | Control | Implementation |
 |---|---|
-| Privilege | `no-new-privileges:true` on every service in `docker/compose.yml` (45/45; 46/46 live, verified 2026-10-31) |
+| Privilege | `no-new-privileges:true` on every service in `docker/compose.yml` (45/45; 46/46 live, verified 2026-11-07) |
 | Docker API | Two `tecnativa/docker-socket-proxy` instances: read-only on `socket-ro` (Homepage, Dozzle, diun, Glances, Watchtower), write-capable on the `internal` `socket-rw` network (Portainer only) |
 | Secrets | Always via `.env` — never inline in compose, never committed |
-| `privileged: true` | None (0/46 live containers, 2026-10-31). Scrutiny gets SMART access via `cap_add: [SYS_RAWIO]` and explicit `devices:`; the tunnel egress sidecar gets `NET_ADMIN` and `/dev/net/tun`, nothing more |
+| `privileged: true` | None (0/46 live containers, 2026-11-07). Scrutiny gets SMART access via `cap_add: [SYS_RAWIO]` and explicit `devices:`; the tunnel egress sidecar gets `NET_ADMIN` and `/dev/net/tun`, nothing more |
 | Updates | Watchtower in monitor-only mode at 02:00 UTC and diun weekly — both report, neither acts. Updates are applied by hand, stateful services with a database copy and rollback tag |
 | Memory | Hard `mem_limit` on 21 of 46 containers — every service that can balloon |
 

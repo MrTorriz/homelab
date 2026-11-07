@@ -3,9 +3,9 @@
 [Homepage](https://gethomepage.dev) is the entry-point dashboard: 28 service cards, live widget data and container status for the whole stack on one screen. Container status and per-container CPU/memory come through the read-only `docker-socket-proxy` on the `socket-ro` network; Homepage never mounts the Docker socket.
 
 <p align="center">
-  <img src="../docs/img/homepage-public.png" alt="Homepage dashboard — logo, date, weather and a combined CPU, RAM and disk panel; Network, System and Media columns; Media Management and Shortcuts rows below" width="780"/>
+  <img src="../docs/img/homepage-public.png" alt="Homepage dashboard on a dark circuit-board background — logo, date, clock, weather and uptime above a combined CPU, RAM and disk panel; Network, System and Media columns; Media Management and Shortcuts rows below" width="780"/>
   <br/>
-  <sub>Homepage — sanitized capture of the live dashboard. Internal addresses and the precise weather location are generalized; the MSERVER display name is deliberately retained.</sub>
+  <sub>Homepage — sanitized capture of the live dashboard. The weather location and two shortcut labels are generalized; the MSERVER display name is deliberately retained.</sub>
 </p>
 
 ## Files
