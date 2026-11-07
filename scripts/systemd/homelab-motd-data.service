@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect data for the SSH login banner
+After=docker.service mullvad-daemon.service fail2ban.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-motd-data
+Nice=10
+IOSchedulingClass=idle

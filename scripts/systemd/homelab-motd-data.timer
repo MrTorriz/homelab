@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the SSH login banner data every five minutes
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

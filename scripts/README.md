@@ -37,16 +37,16 @@ Heavier automation lives one level deeper, grouped by intent:
 | `security/` | Aggregated read-only audit (`security-check.sh` + lib), weekly digest, cert expiry, virus scan, UFW summary |
 | `monitoring/` | Temperature watch, restart-loop alerter, real-time docker event watcher (systemd), Homepage stats generator |
 | `maintenance/` | Docker prune, log hygiene, weekly health report, storage report |
-| `motd/` | `server-status.sh` — drop into `/etc/update-motd.d/` for the SSH banner |
+| `motd/` | SSH login banner (`00-custom-header`) and its data collector (`homelab-motd-data`, run by a systemd timer) |
 
-Each subdirectory holds standalone scripts that source `../lib.sh`. Read the header comment at the top of any script for required env vars.
+Each subdirectory holds standalone scripts; the shell ones source `../lib.sh`. Read the header comment at the top of any script for required env vars.
 
-`motd/server-status.sh` is what every SSH login lands on — a live snapshot of containers, load, temps and disk so you don't need a second command to see if the box is happy:
+`motd/00-custom-header` is what every SSH login lands on: system, storage with SMART temperatures, the leak checks (Mullvad lockdown, qBittorrent bound to the tunnel, no IPv6 route, Cloudflare tunnel, AdGuard) and services, each with a status dot. It reads fast values live and slow ones from `/run/homelab-motd/data.json`, which `homelab-motd-data` refreshes every five minutes from [`homelab-motd-data.timer`](systemd/homelab-motd-data.timer), so a login never waits and makes no web calls. Paths, disks and the login user are set with the `MOTD_*`, `APPDATA`, `STORAGE_DIR` and `MEDIA_DIR` variables named at the top of each file; `MOTD_DEMO=1` swaps addresses and the VPN relay for labels.
 
 <p align="center">
-  <img src="../docs/img/server-motd.gif" alt="MOTD banner with live system stats on SSH login" width="590"/>
+  <img src="../docs/img/server-motd.gif" alt="SSH login banner with a braille Ubuntu logo and System, Storage, Network &amp; privacy and Services sections, each row with a status dot" width="900"/>
   <br/>
-  <sub>Fixed snapshot of a real login on 2026-10-31 (<code>scripts/demo/server-motd-demo.sh</code>) — same layout, glyphs, palette and values as the live banner.</sub>
+  <sub>Fixed snapshot of a real login on 2026-11-07 in demo mode (<code>scripts/demo/server-motd-demo.sh</code>): same layout, glyphs, palette and values as the live banner, with the real uptime.</sub>
 </p>
 
 The full schedule that ties these together lives in [`crontab.example`](crontab.example).

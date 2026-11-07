@@ -11,6 +11,7 @@ paths to your layout if you keep them elsewhere (e.g. `$HOME/scripts/`).
 | `docker-watcher.service` | Streams `docker events`; pushes ntfy on `die`/`oom` | `monitoring/docker-watcher.sh` |
 | `npm-monitor.service` | Tails NPM access logs for path scans, 401/403/404 spam, suspect UAs | `monitoring/npm-monitor.py` |
 | `file-watcher.service` | Watches critical host files and pushes ntfy on changes | `security/file-watcher.sh` |
+| `homelab-motd-data.service` + `.timer` | Refreshes the SSH login banner's data every five minutes (oneshot, root) | `motd/homelab-motd-data`, installed as `/usr/local/sbin/homelab-motd-data` |
 
 Only installable units with a published companion script are kept here. The
 live-only Docker event monitor is documented in the observability reference,

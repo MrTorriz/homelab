@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Collects the login banner's slow values (docker, VPN, leak checks, tunnel,
+fail2ban, cert, gpu, disk health and a legacy disk).
+
+Runs as root from homelab-motd-data.timer every five minutes and writes
+/run/homelab-motd/data.json atomically. /etc/update-motd.d/00-custom-header reads
+the file at login, so a login never waits for these commands. The script only
+reads and makes no web calls. SMART is read with `smartctl -n standby`, so idle
+disks are not woken; the tunnel is asked through cloudflared's local metrics
+port. The leak checks are local: Mullvad status and lockdown, the nft chain
+policies, qBittorrent's interface binding, IPv6 routes and a DNS answer from
+AdGuard.
+
+Install as /usr/local/sbin/homelab-motd-data (root, 0755). Disks are named by
+/dev/disk/by-id, never sda/sdb; set the MOTD_DISK_* variables to your own.
+"""
+import datetime
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import time
+
+OUT = os.environ.get("MOTD_DATA_OUT", "/run/homelab-motd/data.json")   # override for test runs
+OUT_DIR = os.path.dirname(OUT)
+APPDATA = os.environ.get("APPDATA", "/opt/appdata")
+LEGACY = os.environ.get("MOTD_DISK_LEGACY", "/dev/disk/by-id/ata-EXAMPLE_LEGACY_HDD_SERIAL")
+CERT_DB = os.path.join(APPDATA, "npm/data/database.sqlite")
+QBIT_CONF = os.path.join(APPDATA, "qbittorrent/qBittorrent/qBittorrent.conf")
+ADGUARD = os.environ.get("ADGUARD_HOST", "127.0.0.1")
+DISKS = {   # by serial, never sda/sdb
+    "root": os.environ.get("MOTD_DISK_ROOT", "/dev/disk/by-id/nvme-EXAMPLE_NVME_SERIAL"),
+    "store": os.environ.get("MOTD_DISK_STORE", "/dev/disk/by-id/ata-EXAMPLE_HDD1_SERIAL"),
+    "media": os.environ.get("MOTD_DISK_MEDIA", "/dev/disk/by-id/ata-EXAMPLE_HDD2_SERIAL"),
+}
+
+
+def run(cmd, timeout=20):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+
+
+def docker():
+    rc, out = run(["docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"])
+    if rc != 0:
+        return None
+    rows = [line.split("\t") for line in out.splitlines() if line.count("\t") == 2]
+    return {
+        "running": sum(1 for _, state, _ in rows if state == "running"),
+        "total": len(rows),
+        "bad": sorted(n for n, state, status in rows if state == "restarting" or "(unhealthy)" in status),
+        "stopped": sorted(n for n, state, _ in rows if state not in ("running", "restarting")),
+    }
+
+
+def vpn():
+    rc, out = run(["mullvad", "status", "-v"])
+    if rc is None:
+        return None
+    lines = out.splitlines()
+    relay = re.search(r"Relay:\s+(\S+)", out)
+    place = re.search(r"Visible location:\s+[^,]*,\s*([^.]+)\.\s*IPv4:\s*([0-9.]+)", out)
+    iface = re.search(r"Tunnel interface:\s+(\S+)", out)
+    return {
+        "connected": bool(lines) and lines[0].startswith("Connected"),
+        "exit": "-".join(relay.group(1).split("-")[:2]) if relay else "",
+        "relay": relay.group(1) if relay else "",
+        "city": place.group(1).strip() if place else "",
+        "ipv4": place.group(2) if place else "",
+        "iface": iface.group(1) if iface else "",
+        "lockdown": "Lockdown Mode" in out,
+    }
+
+
+def leak():
+    """Local checks without web calls: nft policy, qBittorrent binding, IPv6, AdGuard."""
+    res = {}
+    rc, out = run(["nft", "-j", "list", "table", "inet", "mullvad"])
+    pol = {}
+    if rc == 0:
+        try:
+            for obj in json.loads(out).get("nftables", []):
+                ch = obj.get("chain")
+                if ch and ch.get("type") == "filter":
+                    pol[ch.get("hook")] = ch.get("policy")
+        except ValueError:
+            pass
+    res["nft_drop"] = pol.get("output") == "drop" and pol.get("forward") == "drop" if pol else None
+    try:
+        with open(QBIT_CONF) as f:
+            m = re.search(r"^Session\\Interface=(.*)$", f.read(), re.M)
+        res["qbit_iface"] = m.group(1).strip() if m else ""
+    except OSError:
+        res["qbit_iface"] = None
+    rc, out = run(["ip", "-6", "route", "show", "default"])
+    res["ipv6_default"] = bool(out.strip()) if rc == 0 else None
+    try:
+        res["ipv6_off"] = all(open(f"/proc/sys/net/ipv6/conf/{c}/disable_ipv6").read().strip() == "1"
+                              for c in ("all", "default"))
+    except OSError:
+        res["ipv6_off"] = None
+    t = time.monotonic()
+    rc, out = run(["dig", "+short", "+time=2", "+tries=1", "@" + ADGUARD, "example.com"], timeout=5)
+    ok = rc == 0 and bool(re.search(r"^\d+\.\d+\.\d+\.\d+$", out, re.M))
+    res["adguard_ok"] = ok
+    res["adguard_ms"] = int((time.monotonic() - t) * 1000) if ok else None
+    return res
+
+
+def banned():
+    rc, out = run(["fail2ban-client", "status"])
+    if rc != 0:
+        return None
+    m = re.search(r"Jail list:\s*(.*)", out)
+    jails = [j.strip() for j in m.group(1).split(",") if j.strip()] if m else []
+    total = 0
+    for jail in jails:
+        _, o = run(["fail2ban-client", "status", jail])
+        n = re.search(r"Currently banned:\s*(\d+)", o)
+        total += int(n.group(1)) if n else 0
+    return total
+
+
+def cert_days():
+    try:
+        con = sqlite3.connect(f"file:{CERT_DB}?mode=ro", uri=True, timeout=5)
+        rows = con.execute("SELECT expires_on FROM certificate WHERE is_deleted=0").fetchall()
+        con.close()
+    except sqlite3.Error:
+        return None
+    now, days = time.time(), []
+    for (exp,) in rows:
+        try:
+            t = datetime.datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if t.tzinfo is None:
+            t = t.astimezone()
+        days.append(int((t.timestamp() - now) // 86400))
+    return min(days) if days else None
+
+
+def gpu():
+    rc, out = run(["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total",
+                   "--format=csv,noheader,nounits"])
+    if rc != 0 or not out.strip():
+        return None
+    try:
+        temp, util, used, total = (int(float(x)) for x in out.splitlines()[0].split(","))
+    except ValueError:
+        return None
+    return {"temp": temp, "util": util, "mem_used": used, "mem_total": total}
+
+
+def legacy_disk():
+    if not os.path.exists(LEGACY):
+        return {"present": False, "smart": None}
+    rc, out = run(["smartctl", "-n", "standby", "-H", LEGACY])
+    if rc is None or "PASSED" not in out and "FAILED" not in out:
+        return {"present": True, "smart": None}          # in standby or unknown
+    return {"present": True, "smart": "PASSED" in out}
+
+
+def disk_health():
+    out = {}
+    for label, dev in DISKS.items():
+        if not os.path.exists(dev):
+            out[label] = {"present": False}
+            continue
+        _, raw = run(["smartctl", "-n", "standby", "-H", "-A", "-j", dev])
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            out[label] = {"present": True, "standby": True}
+            continue
+        if "smart_status" not in d:          # idle disk: no values, not woken
+            out[label] = {"present": True, "standby": True}
+            continue
+        out[label] = {"present": True, "passed": d["smart_status"].get("passed"),
+                      "temp": (d.get("temperature") or {}).get("current")}
+    return out
+
+
+def tunnel():
+    rc, out = run(["docker", "exec", "cloudflare-egress", "curl", "-s", "--max-time", "3",
+                   "http://127.0.0.1:20241/ready"], timeout=10)
+    if rc is None:
+        return None
+    try:
+        d = json.loads(out)
+    except ValueError:
+        return {"ready": False, "connections": 0}
+    return {"ready": d.get("status") == 200, "connections": d.get("readyConnections", 0)}
+
+
+def main():
+    data = {"ts": int(time.time()), "docker": docker(), "vpn": vpn(), "leak": leak(), "tunnel": tunnel(), "disks": disk_health(), "banned": banned(),
+            "cert_days": cert_days(), "gpu": gpu(), "legacy": legacy_disk()}
+    os.makedirs(OUT_DIR, mode=0o755, exist_ok=True)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+if __name__ == "__main__":
+    main()
