@@ -7,8 +7,9 @@
 #
 # Build with:  vhs scripts/demo/server-motd.tape
 # Shared look for every demo (scripts/demo/themes/homepage.json): the Homepage dashboard
-# palette, a window frame, FontSize 26 and the same `~ ❯` prompt. Width fits the content;
-# the README shows each GIF at half its pixel width, so text is the same size in all of them.
+# palette, a window frame, FontSize 26 and the same `~ ❯` prompt. Every demo uses the same
+# 2200 × 1140 canvas and the README shows each GIF at half its pixel width, so the GIFs
+# and their text are the same size.
 # The prompt glyph (U+276F) is written as octal bytes: typed through vhs as a multibyte
 # character it corrupts PS1 and leaks a raw colour code into the first frame.
 

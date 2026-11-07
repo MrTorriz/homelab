@@ -94,13 +94,13 @@ See the full [service catalogue](docker/README.md#service-catalogue) and [observ
 </p>
 
 <p align="center">
-  <img src="docs/img/alerting.gif" alt="Detection layer — fail2ban jail status followed by the ntfy event feed: SSH login, sudo, proxy scan and a watched-file change" width="700"/><br/>
+  <img src="docs/img/alerting.gif" alt="Detection layer — the four watchers, fail2ban's sshd jail and the ntfy event feed: a modified sshd_config, an SSH login, sudo and a proxy scan" width="1100"/><br/>
   <sub><b>Detection layer</b> — fail2ban status and the event pushes that reach the phone</sub>
 </p>
 
 <p align="center">
-  <img src="docs/img/vpn-killswitch.gif" alt="vpn-killswitch-check verifying that both the host and qBittorrent exit through Mullvad" width="850"/><br/>
-  <sub><b>Kill-switch check</b> — host and torrent client both exit via Mullvad</sub>
+  <img src="docs/img/vpn-killswitch.gif" alt="vpn-killswitch-check with the tunnel up (lockdown, firewall, Mullvad exit for the host and qBittorrent, WireGuard binding, no IPv6 route, DNS through the tunnel), then after mullvad disconnect nothing gets out, then mullvad connect" width="1100"/><br/>
+  <sub><b>Kill-switch check</b> — host and torrent client exit via Mullvad, and nothing gets out when the tunnel drops</sub>
 </p>
 
 <p align="center"><sub>Terminal demos rendered with <code>vhs</code> from <code>scripts/demo/</code> in one shared theme and font size, shown at half their pixel width for high-DPI screens. The MOTD is a fixed snapshot of a real login; ntfy and kill-switch values are synthetic.</sub></p>
