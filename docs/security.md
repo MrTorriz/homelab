@@ -51,7 +51,7 @@ The attack surface mapped against [Microsoft's STRIDE model](https://learn.micro
 The kill-switch is verifiable, not aspirational — `vpn-killswitch-check.sh` asks an outside service which exit the host and the torrent client actually use, and fails unless both are Mullvad:
 
 <p align="center">
-  <img src="img/vpn-killswitch.gif" alt="vpn-killswitch-check with the tunnel up (lockdown, firewall, Mullvad exit for the host and qBittorrent, WireGuard binding, no IPv6 route, DNS through the tunnel), then after mullvad disconnect nothing gets out, then mullvad connect" width="1100"/>
+  <img src="img/vpn-killswitch.gif" alt="vpn-killswitch-check with the tunnel up (lockdown, firewall, Mullvad exit for the host and qBittorrent, WireGuard binding, no IPv6 route, DNS through the tunnel), then after mullvad disconnect nothing gets out, then mullvad connect" width="900"/>
   <br/>
   <sub>Synthetic demo (<code>scripts/demo/</code>); not a live capture.</sub>
 </p>

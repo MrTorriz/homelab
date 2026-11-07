@@ -42,7 +42,7 @@ W = 1262
 text(60, 50, "HOMELAB", 22, TEXT, 700, "start", ls=2)
 text(196, 50, "/", 22, "#444", 300, "start")
 text(214, 50, "ARCHITECTURE", 22, MUTED, 300, "start", ls=2)
-text(60, 74, "UBUNTU 24.04 · BARE METAL · 46 CONTAINERS · 2026-10 · INGRESS: OUTBOUND TUNNEL", 11, LABEL, anchor="start", ls=1)
+text(60, 74, "UBUNTU 26.04 · BARE METAL · 46 CONTAINERS · 2026-11 · INGRESS: OUTBOUND TUNNEL", 11, LABEL, anchor="start", ls=1)
 
 # ---------- internet
 IY, IH, IW = 120, 50, 180

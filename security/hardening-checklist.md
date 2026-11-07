@@ -1,4 +1,4 @@
-# Ubuntu 24.04 hardening checklist
+# Ubuntu hardening checklist
 
 A copy-and-work-through list for any new homelab host. Each item has a one-line "why" — skip nothing without understanding the trade-off.
 

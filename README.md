@@ -52,7 +52,7 @@
   <sub>Full topology with trust boundaries, storage paths and observability. Click to open at full size.</sub>
 </p>
 
-> **Platform history.** The stack started on this machine as bare-metal Ubuntu, spent June–September 2026 in a VM on a Proxmox host ([proxmox-homelab](https://github.com/MrTorriz/proxmox-homelab)), and was moved back to bare metal with a verified block-level copy of the VM's disk. Why the hypervisor went: [decisions](docs/decisions.md#platform-bare-metal-after-a-hypervisor-detour).
+> **Platform history.** The stack started on this machine as bare-metal Ubuntu, spent June–September 2026 in a VM on a Proxmox host ([proxmox-homelab](https://github.com/MrTorriz/proxmox-homelab)), and was moved back to bare metal with a verified block-level copy of the VM's disk. In November 2026 it was upgraded in place to Ubuntu 26.04. Why the hypervisor went: [decisions](docs/decisions.md#platform-bare-metal-after-a-hypervisor-detour).
 
 ## Engineering notes worth reading
 
@@ -84,7 +84,7 @@ See the full [service catalogue](docker/README.md#service-catalogue) and [observ
 </p>
 
 <p align="center">
-  <img src="docs/img/server-motd.gif" alt="SSH login banner — braille Ubuntu logo beside System, Storage, Network &amp; privacy and Services sections with status dots: memory and disk bars with SMART temperatures, Mullvad lockdown, qBittorrent bound to the tunnel, no IPv6 route, Cloudflare tunnel, AdGuard, docker, backup, off-site copy and updates" width="1100"/><br/>
+  <img src="docs/img/server-motd.gif" alt="SSH login banner — braille Ubuntu logo beside System, Storage, Network &amp; privacy and Services sections with status dots: memory and disk bars with SMART temperatures, Mullvad lockdown, qBittorrent bound to the tunnel, no IPv6 route, Cloudflare tunnel, AdGuard, docker, backup, off-site copy and updates" width="900"/><br/>
   <sub><b>Login banner</b> — what an SSH login shows: system, storage, the leak checks and services, each with a status dot. Rendered from a fixed snapshot in the banner's demo mode.</sub>
 </p>
 
@@ -94,16 +94,16 @@ See the full [service catalogue](docker/README.md#service-catalogue) and [observ
 <br/>
 
 <p align="center">
-  <img src="docs/img/alerting.gif" alt="Detection layer — the four watchers, fail2ban's sshd jail and the ntfy event feed: a modified sshd_config, an SSH login, sudo and a proxy scan" width="1100"/><br/>
+  <img src="docs/img/alerting.gif" alt="Detection layer — the four watchers, fail2ban's sshd jail and the ntfy event feed: a modified sshd_config, an SSH login, sudo and a proxy scan" width="900"/><br/>
   <sub><b>Detection layer</b> — the watchers, fail2ban and the event pushes that reach the phone</sub>
 </p>
 
 <p align="center">
-  <img src="docs/img/vpn-killswitch.gif" alt="vpn-killswitch-check with the tunnel up (lockdown, firewall, Mullvad exit for the host and qBittorrent, WireGuard binding, no IPv6 route, DNS through the tunnel), then after mullvad disconnect nothing gets out, then mullvad connect" width="1100"/><br/>
+  <img src="docs/img/vpn-killswitch.gif" alt="vpn-killswitch-check with the tunnel up (lockdown, firewall, Mullvad exit for the host and qBittorrent, WireGuard binding, no IPv6 route, DNS through the tunnel), then after mullvad disconnect nothing gets out, then mullvad connect" width="900"/><br/>
   <sub><b>Kill-switch check</b> — host and torrent client exit via Mullvad, and nothing gets out when the tunnel drops</sub>
 </p>
 
-<p align="center"><sub>Terminal demos rendered with <code>vhs</code> from <code>scripts/demo/</code> in one shared theme and font size, shown at half their pixel width for high-DPI screens. The login banner is a fixed snapshot of a real login; alerting and kill-switch values are synthetic.</sub></p>
+<p align="center"><sub>Terminal demos rendered with <code>vhs</code> from <code>scripts/demo/</code> in one shared theme and font size, rendered on one 2200 × 1140 canvas and shown at the same width, so the text is the same size in all of them. The login banner is a fixed snapshot of a real login; alerting and kill-switch values are synthetic.</sub></p>
 
 </details>
 

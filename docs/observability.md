@@ -80,7 +80,7 @@ No sidecar pre-aggregates anything — Homepage talks to Prometheus, Prometheus 
 The metrics layer answers "what is happening?". The events layer answers "what *just happened* that I need to know about *right now*?".
 
 <p align="center">
-  <img src="img/alerting.gif" alt="Detection layer — the four watchers, fail2ban's sshd jail and the ntfy event feed: a modified sshd_config, an SSH login, sudo and a proxy scan" width="1100"/>
+  <img src="img/alerting.gif" alt="Detection layer — the four watchers, fail2ban's sshd jail and the ntfy event feed: a modified sshd_config, an SSH login, sudo and a proxy scan" width="900"/>
   <br/>
   <sub>Synthetic demo (<code>scripts/demo/</code>); sources are placeholders.</sub>
 </p>
