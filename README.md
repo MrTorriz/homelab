@@ -89,7 +89,7 @@ See the full [service catalogue](docker/README.md#service-catalogue) and [observ
 <br/>
 
 <p align="center">
-  <img src="docs/img/server-motd.gif" alt="SSH login banner — hostname block letters, load/GPU/memory/disk bars, docker, VPN, last login, backup and certificate status" width="590"/><br/>
+  <img src="docs/img/server-motd.gif" alt="SSH login banner — braille Ubuntu logo beside System, Storage, Network &amp; privacy and Services sections with status dots: memory and disk bars with SMART temperatures, Mullvad lockdown, qBittorrent bound to the tunnel, no IPv6 route, Cloudflare tunnel, AdGuard, docker, backup, off-site copy and updates" width="1100"/><br/>
   <sub><b>MOTD</b> — what an SSH login looks like</sub>
 </p>
 
