@@ -29,7 +29,7 @@ if [ -z "$PATTERNS" ]; then
 fi
 
 # Files to scan = staged files if any, else everything tracked.
-if git diff --cached --name-only --diff-filter=ACMRT | grep -q .; then
+if [ -n "$(git diff --cached --name-only --diff-filter=ACMRT)" ]; then
     mapfile -t FILES < <(git diff --cached --name-only --diff-filter=ACMRT)
 else
     mapfile -t FILES < <(git ls-files)

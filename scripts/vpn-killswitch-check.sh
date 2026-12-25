@@ -39,7 +39,7 @@ probe() {
 
 # 1. Lockdown mode
 if command -v mullvad >/dev/null 2>&1; then
-  mullvad lockdown-mode get | grep -q ': on' || fail "lockdown mode is off"
+  grep -q ': on' <<<"$(mullvad lockdown-mode get)" || fail "lockdown mode is off"
 fi
 
 # 2. Host exit
@@ -48,7 +48,7 @@ host_json=$(probe curl -sf --max-time 10 "$CHECK_URL")
 [[ "$host_json" == *"$MULLVAD_MARKER"* ]] || fail "host: exit is NOT Mullvad" 2
 
 # 3. Torrent client exit, from inside its own network view
-if docker inspect -f '{{.State.Running}}' "$TORRENT_CONTAINER" 2>/dev/null | grep -q true; then
+if grep -q true <<<"$(docker inspect -f '{{.State.Running}}' "$TORRENT_CONTAINER" 2>/dev/null)"; then
   qbit_json=$(probe docker exec "$TORRENT_CONTAINER" wget -qO- --timeout=10 "$CHECK_URL")
   [[ -n "$qbit_json" ]] || fail "$TORRENT_CONTAINER: no answer from check service" 4
   [[ "$qbit_json" == *"$MULLVAD_MARKER"* ]] || fail "$TORRENT_CONTAINER: exit is NOT Mullvad" 2

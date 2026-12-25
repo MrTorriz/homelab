@@ -23,7 +23,7 @@ fi
 if command -v chkrootkit &>/dev/null; then
     CK=$(chkrootkit 2>&1)
     echo "$CK" >> "$LOG"
-    if echo "$CK" | grep -qiE "INFECTED|Vulnerable"; then
+    if grep -qiE "INFECTED|Vulnerable" <<<"$CK"; then
         FOUND=1
     fi
 fi
