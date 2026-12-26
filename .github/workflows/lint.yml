@@ -18,6 +18,8 @@ jobs:
       - name: Run shellcheck (scripts/ and security/)
         uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38  # 2.0.0
         with:
+          # The default is the latest release, which can add warnings that fail unchanged scripts.
+          version: v0.12.0
           severity: warning
       - name: Compile published Python files
         run: git ls-files '*.py' -z | xargs -0 -r python -m py_compile
