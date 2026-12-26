@@ -19,6 +19,19 @@ updates:
         patterns:
           - "*"
 
-# docker ecosystem removed — Dependabot's "docker" ecosystem only monitors
-# Dockerfiles, not docker-compose image tags. For compose tag updates,
-# Watchtower handles runtime; manual review handles pinned services.
+  # The digest-pinned base image of the one locally built container.
+  - package-ecosystem: docker
+    directory: /docker/cloudflare-egress
+    schedule:
+      interval: monthly
+      time: "08:00"
+      timezone: Europe/Stockholm
+    commit-message:
+      prefix: build
+    labels:
+      - dependencies
+    open-pull-requests-limit: 2
+
+# Compose image tags are left out on purpose: the live host updates low-risk
+# images itself (scripts/maintenance/update-stable-services.sh) and the rest by
+# hand, and this repo follows the live host, not the other way around.
