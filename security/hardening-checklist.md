@@ -20,26 +20,31 @@ A copy-and-work-through list for any new homelab host. Each item has a one-line 
 
 - [ ] Install fail2ban, drop in `jail.local` from this repo, restart
 - [ ] Verify `fail2ban-client status sshd` shows the jail active
-- [ ] Optional: deploy Suricata for passive network IDS (rule categories: emerging-threats, exploit-kit, malware, scan, dns, web-attacks)
+- [ ] If the router has IPS, turn it on in blocking mode — **why:** it sees every device, a host-based IDS sees one
 
 ## Patching
 
 - [ ] Enable `unattended-upgrades` for security updates
-- [ ] Configure email or ntfy notification on reboot-required
-- [ ] Plan a monthly manual `apt full-upgrade` for non-security updates
+- [ ] Reboot on a schedule when a kernel needs it, with pre-checks ([`weekly-reboot.sh`](../scripts/maintenance/weekly-reboot.sh)) — **why:** an installed kernel patch protects nothing until it runs
+- [ ] Decide per container: automatic update with rollback, or by hand after the release notes
+- [ ] Alert on images that stop getting releases — **why:** `latest` can freeze silently
 
 ## Container hygiene
 
 - [ ] Every container has `security_opt: [no-new-privileges:true]`
 - [ ] No container uses `privileged: true` (document any exception in compose)
-- [ ] Containers reach the Docker socket through a proxy (`tecnativa/docker-socket-proxy`), not the raw socket
+- [ ] Containers reach the Docker socket through a proxy (`tecnativa/docker-socket-proxy`), not the raw socket — **why:** `:ro` on a socket does not stop anyone from connecting to it
+- [ ] The proxy publishes no port, not even on `127.0.0.1` — **why:** containers with host networking share that loopback
+- [ ] No secrets in `command:` — **why:** arguments are visible in the host's process list
 - [ ] Secrets live in `.env`, never in compose, never in git
 - [ ] Service ports bind to a specific LAN IP, never `0.0.0.0`
 
 ## Network
 
 - [ ] Run AdGuard Home (or equivalent) for LAN-wide DNS — **why:** ISP DNS is a leak you can avoid
-- [ ] Replace router DNS with the host's IP for all DHCP leases
+- [ ] Hand out the host's IP as the only DNS server in DHCP, and block DNS (53/853) to anywhere else at the router
+- [ ] Put guests on their own isolated VLAN
+- [ ] Turn UPnP off — **why:** otherwise any device can open a port
 - [ ] Lockdown-mode VPN on any process that should never leak (torrent, scraping, …)
 - [ ] Verify with `vpn-killswitch-check.sh` after every reboot
 
@@ -56,12 +61,14 @@ A copy-and-work-through list for any new homelab host. Each item has a one-line 
 - [ ] System metrics visible somewhere (Glances suffices)
 - [ ] Push notification path that reaches your phone (ntfy, Pushover, …)
 - [ ] A periodic healthcheck that exercises the actual services, not just `systemctl status`
+- [ ] Push on change, not on every run — **why:** a channel that repeats itself gets muted
 
 ## Backups
 
-- [ ] Nightly snapshot of container appdata to a separate volume
-- [ ] Weekly off-host copy of irreplaceable data (photos, documents)
-- [ ] Quarterly restore drill — **why:** untested backups are wishful thinking
+- [ ] Nightly snapshot to a different physical disk, databases dumped with their own tools
+- [ ] Encrypt the repository and keep its password somewhere other than the host
+- [ ] A copy of irreplaceable data outside the house, or a written decision to accept that risk
+- [ ] Automated restore test every month — **why:** untested backups are wishful thinking
 
 ## Audit
 

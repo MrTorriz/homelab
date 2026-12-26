@@ -18,5 +18,6 @@ system runs from a private counterpart.
 ("Report a vulnerability" under the Security tab). Please do not open a public
 issue for either category.
 
-**Response.** Best-effort reply within 7 days. Sanitization misses are removed
-from history, not just from the tip.
+**Response.** Best-effort reply within 7 days. A credential is rotated first and
+removed second. Other misses are fixed at the tip, and removed from history when
+the detail is sensitive enough to justify rewriting it.
