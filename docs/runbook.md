@@ -45,21 +45,26 @@ Common causes, in order of frequency:
 | Config typo after a compose edit | Error appears instantly on start |
 | Upstream dep not ready (e.g. Postgres) | `connection refused` in logs |
 | Out of disk on appdata volume | `ENOSPC`, `no space left` |
-| Image changed by Watchtower with breaking config | Worked yesterday, fails today — check `docker image inspect` for age |
+| A new image broke it | Worked yesterday, fails today. Compare `docker image inspect` with `rollback/<name>:previous` |
 
 ### Recover
 
 ```bash
-cd ~/docker/services
+cd "$COMPOSE_DIR"
 docker compose up -d <name>       # re-apply current compose
 docker compose restart <name>     # or force a clean restart
 ```
 
-If an auto-update broke it, pin the previous working tag in compose and redeploy via the normal flow.
+If an update broke it, the previous image is still on the host. `update-stable-services.sh` rolls back by itself when its own check fails; when a fault shows up later, do it by hand:
+
+```bash
+docker tag rollback/<name>:previous <image>:<tag>     # the tag used in compose
+docker compose up -d --no-deps --pull never <name>
+```
 
 ### Postmortem
 
-If this was a config regression, add a test to CI that would have caught it (compose validate already exists; add a service-specific smoke check if the failure mode is sneaky).
+Did the healthcheck see it? If the container was *running* while the service was broken, give it a healthcheck that asks for something only the application can answer ([why](lessons-learned.md#an-update-that-passed-every-check-and-served-nothing)).
 
 ---
 
@@ -98,7 +103,7 @@ journalctl -u mullvad-daemon --since -1h | tail -50
 
 If the tunnel won't pass traffic:
 
-- Check the Mullvad account status (expired?)
+- Check the account first: `mullvad account get`. An expired account looks exactly like a network fault, and [it has happened](lessons-learned.md#the-outage-that-silenced-its-own-alarm)
 - Check whether a package update just restarted networking — the early-boot block can re-apply itself over a running tunnel
 - Check if UDP to the relay is blocked (rare, but happens — switch the tunnel to TCP/443 obfuscation)
 
@@ -120,7 +125,7 @@ If the check ever reported a wrong exit: inspect the nftables counters, audit wh
 
 ## 3. Disk filling up
 
-**Symptom:** Scrutiny or `healthcheck.sh` warns when any mount crosses 90%. Most commonly `${MEDIA_DIR}` because Sonarr/Radarr happily fill the disk.
+**Symptom:** `healthcheck.sh` alerts at less than 10 % free on `/` and less than 5 % on the data disks. Usually it is `${MEDIA_DIR}`, because Sonarr and Radarr happily fill it.
 
 ### Detect
 
@@ -174,12 +179,7 @@ docker logs --tail 50 adguardhome
 
 ### Contain
 
-Fall back to the gateway's DNS so the LAN isn't offline while you debug:
-
-```bash
-# On the router / DHCP side: temporarily set DNS to 1.1.1.1 / 9.9.9.9
-# Or from a LAN client, override locally while you fix the host
-```
+Do **not** point the LAN at a public resolver. The gateway blocks it, and if it did not, every lookup would go to the ISP's side of the VPN. The host resolves through the VPN and keeps working, so the fix happens there. If one computer must get online meanwhile, use its own VPN client.
 
 ### Diagnose
 
@@ -193,14 +193,14 @@ Most common causes:
 
 ```bash
 docker restart adguardhome
-dig @127.0.0.1 example.com +short
+dig @"$DNS_SERVER" example.com +short
 ```
 
-Restore the router's DNS setting to point back at the host once AdGuard answers.
+Clients recover by themselves as soon as AdGuard answers.
 
 ### Postmortem
 
-If AdGuard config caused the outage, the fix is: edit in git, lint, deploy — don't hand-edit the running config. This is why the repo pattern exists.
+If a configuration change caused it, restore `AdGuardHome.yaml` from last night's snapshot instead of repairing it by hand. A second DNS server would also cover this, but only if it filters the same way ([why there is no fallback](network.md#dns)).
 
 ---
 
@@ -228,7 +228,7 @@ Nothing to contain — this is "external access degraded," not a security event.
 |---|---|
 | Cloudflared logs "unauthorized" | Tunnel token rotated or revoked |
 | Cloudflared logs "no healthy origin" | NPM is down, not the tunnel |
-| OAuth redirects in a loop | Cloudflare Access policy was edited |
+| The login redirects in a loop | Cloudflare Access policy was edited |
 | 521 Web Server Down | Tunnel up, but upstream (NPM) isn't reachable from cloudflared's network |
 | Cloudflared can't reach the edge, everything local works | The egress sidecar is unhealthy, or the VPN is down — check section 2 first |
 
@@ -254,6 +254,6 @@ Record the symptom → cause mapping in this table if you hit a new failure mode
 ## General rules
 
 - **Don't fix what you don't understand** — `docker restart` is a reasonable first move, but if it keeps breaking, restart is a coping mechanism, not a fix.
-- **Preserve evidence** — before nuking state, `docker logs > /tmp/<svc>-$(date +%s).log`. Post-incident analysis is blind without it.
+- **Preserve evidence** — container logs survive in Loki for 30 days even after the container is gone. State does not, so copy the data directory before you wipe it.
 - **One change at a time** — during an incident, never edit compose, restart AdGuard and reconnect the VPN simultaneously. You'll never know which fix worked.
 - **Write down what you learned** — if you used a command not in this runbook, it belongs in this runbook.

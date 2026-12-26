@@ -1,159 +1,139 @@
 # Observability
 
-How the homelab knows itself: what's measured, what triggers a push, and what every panel actually represents. Three layers, each answering a different question.
+How the homelab knows itself. Four layers, each answering its own question:
 
----
-
-## The three layers
-
-| Layer | Question it answers | Where it lives |
+| Layer | Question | Where |
 |---|---|---|
-| **Metrics** | "What's the host doing right now?" | Prometheus + Grafana (`monitoring/`) |
-| **Events** | "What just happened that I need to know about?" | 19 ntfy callers (`scripts/`), six of them event-driven |
-| **Health** | "Is anything broken?" | `healthcheck.sh` cron, Uptime Kuma, Glances/Scrutiny dashboards |
+| **Metrics** | What is the host doing, and how has that changed? | Prometheus and Grafana |
+| **Logs** | What did it say when it happened? | Loki, Alloy and Grafana |
+| **Events** | What just happened that I need to know now? | ntfy alerters in [`scripts/`](../scripts/) |
+| **Health** | Is anything broken? | `healthcheck.sh`, Uptime Kuma, Scrutiny |
 
-The metrics layer exists because a periodic healthcheck only catches failures — not *trends*. You don't notice that GPU temp creeps up 4 °C per month until something dies; metrics make that obvious before it becomes an event.
+A healthcheck finds failures, not trends. Nobody notices a GPU getting 4 °C warmer every month until something dies. Metrics show it before it becomes an event, and logs explain it afterwards.
 
-All three run on the host. The one signal that does not is Cloudflare's tunnel-health e-mail, which fires when the tunnel goes down or degrades — so a dead host is still reported.
+All four run on the host. The one signal that does not is Cloudflare's tunnel-health e-mail, so a dead host is still reported.
 
----
-
-## Metrics layer — Prometheus + Grafana
+## Metrics
 
 <p align="center">
-  <img src="img/grafana-overview.png" alt="Grafana — Homelab Overview with host stats, CPU and memory, top containers, GPU load with NVENC sessions, temperatures, disks and network" width="900"/>
+  <img src="img/grafana-overview.png" alt="Grafana Homelab Overview: host stats, CPU and memory, top containers, GPU load with NVENC sessions, temperatures, disks and network" width="900"/>
 </p>
 
-> Live capture, 2026-10-31, last 24 hours. Dashboard JSON:
-> [`../monitoring/grafana/dashboards/homelab-overview.json`](../monitoring/grafana/dashboards/homelab-overview.json).
+Scraped every 15 seconds, kept for 90 days:
 
-Five containers, scraped on a 15-second interval, retained for 90 days:
-
-| Container | Image | What it exports | Notes |
-|---|---|---|---|
-| `prometheus` | `prom/prometheus:latest` | itself | TSDB, 90 d retention, configurable via `PROMETHEUS_RETENTION` |
-| `grafana` | `grafana/grafana-oss:latest` | dashboards | OSS edition, OAuth via Cloudflare Access in front |
-| `node-exporter` | `prom/node-exporter:latest` | host CPU, memory, disk, network, uptime | host PID namespace + `/proc` + `/sys` bind mounts |
-| `nvidia-gpu-exporter` | `utkuozdemir/nvidia_gpu_exporter:1.13.1` | GPU watts, temp, util, VRAM | `runtime: nvidia`; degrades cleanly if no GPU |
-| `cadvisor` | `ghcr.io/google/cadvisor:v0.60.5` | per-container CPU, memory, I/O | Docker containers only; sliceable by labels |
-
-### What is measured
-
-Host CPU, memory, disk and network from node-exporter; per-container CPU, memory and I/O from cAdvisor; GPU watts, temperature, utilisation and VRAM from nvidia-gpu-exporter.
-
-> **Scaphandre — historical.** Until 2026-07-04 a sixth container, `hubblo/scaphandre`, read Intel RAPL counters and exported CPU+RAM watts. It needed a root-capable container and was dropped when the stack moved into a VM, and has not been brought back since the return to bare metal; nothing collects host power at the moment and the *Total* / *CPU + RAM* panels below are empty. If you run it on bare metal, keep the job-level `fallback_scrape_protocol: PrometheusText0.0.4` in the scrape config (see `monitoring/prometheus.yml.example`) — Prometheus 3.x defaults to OpenMetrics and silently returns blank panels otherwise.
-
-### The dashboard — one screen, five questions
-
-`monitoring/grafana/dashboards/homelab-overview.json`, 17 panels, 24 hours by default:
-
-| Row | Question it answers | Panels and the idea behind the query |
+| Container | Exports | Notes |
 |---|---|---|
-| 1 | Is the box healthy right now? | Uptime, running containers, CPU, memory, load, GPU power, CPU and GPU temperature — stats with sparklines |
-| 2 | How was the day? | CPU by mode (share of all cores, idle excluded) and memory used / cache / available, with swap as a dashed line |
-| 3 | Who is using it? | Top 10 containers by working-set memory and by CPU (`topk` over cAdvisor series) |
-| 4 | Is anything running hot or thrashing? | CPU package, NVMe and GPU temperatures; read/write throughput per disk |
-| 5 | Where does the space and the traffic go? | Used space per disk; the physical link against the WireGuard tunnel; GPU, NVENC and NVDEC load with power on a 0–160 W axis |
+| `node-exporter` | CPU, memory, disks, network, uptime | Reads `/proc` and `/sys` |
+| `cadvisor` | CPU, memory and I/O per container | No host mounts beyond `/proc` and `/sys`; reads Docker and containerd through proxies |
+| `nvidia-gpu-exporter` | GPU power, temperature, load, memory | Degrades cleanly without a GPU |
+| `prometheus` | Storage and queries | `PROMETHEUS_RETENTION` sets the 90 days |
+| `grafana` | Dashboards | Datasources and dashboard are provisioned from this repo |
 
-Two details worth stealing:
+### One screen, five questions
 
-- **Disks are named by mount point.** `node_disk_*` only knows `sda`/`sdb`, and those letters can swap between boots. The disk panels join on the device label from `node_filesystem_size_bytes`, then `label_replace` the mount point into a friendly name — so "media HDD" stays the media disk whatever the kernel calls it.
-- **The VPN is visible in the network panel.** node-exporter runs in a container network, so its `eth0` is the container's own interface. cAdvisor's root cgroup (`id="/"`) reports the host's real interfaces, which puts `eth0` and `wg0-mullvad` side by side: internet traffic appears on the tunnel, and `eth0` carries the encrypted tunnel plus LAN traffic.
-- **Hidden constants instead of edits.** `media_mount`, `storage_mount` and `exclude` are constant template variables. A fork changes three values instead of rewriting queries, and the published capture can leave a personal service out of the top lists without touching the live queries.
+[`homelab-overview.json`](../monitoring/grafana/dashboards/homelab-overview.json), 17 panels, last 24 hours:
 
-### How the Homepage cards work
+| Row | Question | Panels |
+|---|---|---|
+| 1 | Is the box healthy right now? | Uptime, containers, CPU, memory, load, GPU power, CPU and GPU temperature |
+| 2 | How was the day? | CPU by mode; memory used, cached and available, with swap as a dashed line |
+| 3 | Who is using it? | Top 10 containers by memory and by CPU |
+| 4 | Is anything hot or thrashing? | CPU, NVMe and GPU temperature; throughput per disk |
+| 5 | Where do space and traffic go? | Used space; physical link against VPN tunnel; GPU, NVENC and NVDEC load |
 
-The `customapi` widgets on the dashboard hit Prometheus directly with one URL-encoded PromQL each. The Grafana tile asks for the two GPU series in one go:
+Three details worth stealing:
 
-```promql
-{__name__=~"nvidia_smi_power_draw_watts|nvidia_smi_temperature_gpu"}
+- **Disks are named by mount point.** `node_disk_*` only knows `sda` and `sdb`, and those can swap between boots. The panels join on the device label from `node_filesystem_size_bytes`, so the media disk stays the media disk.
+- **The VPN is visible.** node-exporter runs in a container network and sees only its own `eth0`. cAdvisor's root cgroup (`id="/"`) reports the host's real interfaces, which puts the physical link and the tunnel side by side.
+- **Constants instead of edits.** `media_mount`, `storage_mount` and `exclude` are hidden template variables. A fork changes three values and no queries.
+
+Homepage asks Prometheus directly through `customapi` widgets, one PromQL query per card. Nothing pre-aggregates.
+
+## Logs
+
+Alloy reads the systemd journal and the output of every container and sends both to Loki, which keeps 30 days. Search them in Grafana under *Drilldown → Logs*, or with a query:
+
+```logql
+{container="cloudflared"} |= "error"
+{job="journal", unit="ssh.service"}
+sum by (container) (count_over_time({job="docker"} |~ "(?i)error" [1h]))
 ```
 
-and maps `result[0]` → *GPU W*, `result[1]` → *Temp*. The Nextcloud tile does the same trick for used/free bytes on `${STORAGE_DIR}` with two `label_replace` expressions joined by `or` — the label is needed because `or` compares label sets without `__name__`, and without it one of the two series is silently dropped. Widget mappings read index 0/1 with `value: "1"` (the value field of Prometheus' `[timestamp, value]` tuple). Refresh interval 30–60 s.
+| Choice | Reason |
+|---|---|
+| Loki on an `internal` network, no published port | It has no login of its own; only Alloy and Grafana can reach it |
+| Containers read through the read-only socket proxy | A log shipper does not need the Docker socket |
+| Few labels: `job`, `container`, `unit`, `level` | Labels are the index; searching the text is cheap at this size |
+| Known noise dropped in Alloy | One container logged the same harmless warning 2,400 times an hour |
+| No alerts on log lines | Events and health already alert. Logs are for finding out why |
 
-No sidecar pre-aggregates anything — Homepage talks to Prometheus, Prometheus does the math, Homepage renders.
+Not collected: the gateway's syslog, the audit log and AdGuard's query log.
 
----
-
-## Events layer — 19 ntfy callers
-
-The metrics layer answers "what is happening?". The events layer answers "what *just happened* that I need to know about *right now*?".
+## Events
 
 <p align="center">
-  <img src="img/alerting.gif" alt="Detection layer — the four watchers, fail2ban's sshd jail and the ntfy event feed: a modified sshd_config, an SSH login, sudo and a proxy scan" width="900"/>
+  <img src="img/alerting.gif" alt="Detection layer: the watchers, what is only logged, and the events that reach the phone" width="900"/>
   <br/>
-  <sub>Synthetic demo (<code>scripts/demo/</code>); sources are placeholders.</sub>
+  <sub>Synthetic demo from <code>scripts/demo/</code>; sources are placeholders.</sub>
 </p>
 
-The high-signal layer is the **event-driven security sources** — these are the ones that wake you up in the middle of the night:
+Six sources react the moment something happens:
 
-| Source | Trigger | Hook | Priority |
-|---|---|---|---|
-| `ssh-login-notify` | every successful SSH session | PAM `pam_exec` on `sshd` | low if LAN, **urgent** if external |
-| `sudo-notify` | interactive sudo invocation | PAM `pam_exec` on `sudo` | high |
-| `fail2ban-notify` | IP banned/unbanned in any jail | fail2ban action hook | high on ban |
-| `docker-events-ntfy` | container start/stop/die/oom | live-only systemd monitor; companion not published in this showcase | mixed |
-| `npm-monitor` | path scans, 401 spam, sqlmap signatures | systemd unit tailing NPM access logs | high |
-| `file-watcher` | mutation in critical paths (sshd config, sudoers, cron, authorized_keys) | systemd unit on inotify | urgent |
-
-In addition there are **operational alerters** that share the same ntfy infrastructure but run on a schedule rather than on events:
-
-| Source | Frequency | Purpose |
+| Source | Trigger | Hook |
 |---|---|---|
-| `healthcheck` | every 15 min | container/VPN/DNS/disk/backup-freshness safety net |
-| `restart-loop-monitor` | every 5 min | catches flapping containers |
-| `temp-monitor` | every 30 min | CPU/GPU thresholds |
-| `vpn-watchdog` | every 15 min | reconnects a tunnel that passes no traffic, repairs the Cloudflare path |
-| `cert-expiry` | weekly (Mon) | SSL cert deadlines via NPM API |
-| `virus-scan` | weekly (Sun) | ClamAV scan summary |
-| `security-digest` | weekly (Sun) | fail2ban + lynis + UFW summary |
-| `weekly-report` | weekly (Sun) | health snapshot |
-| `storage-report` | weekly (Mon) | disk growth |
-| `backup-verify` | weekly (Mon) | archive and dump integrity, off-site freshness |
-| `backup-appdata` | nightly | snapshot result |
-| `offsite-backup` | nightly | rclone push result |
-| `systemfiles-offsite` | weekly (Sun) | encrypted system archive result |
+| `ssh-login-notify` | SSH session opens | PAM |
+| `sudo-notify` | Interactive sudo | PAM |
+| `fail2ban-notify` | Address banned or unbanned | fail2ban action |
+| `file-watcher` | Change in SSH, sudo, cron or key files | inotify, systemd |
+| `docker-watcher` | Container dies or runs out of memory | `docker events`, systemd |
+| `npm-monitor` | Path scans, error floods, scanner user agents | proxy log, systemd |
 
-Together that's **19 scripts in `scripts/`** calling a single shared `ntfy_send` shim (counted with `grep -l ntfy_send` minus `lib.sh`, which defines it — 2026-10-31), plus the fail2ban action. The interesting design choice in the event tier is that **every** successful SSH login pushes — not just failed ones. Failed logins are noise (UFW already drops most of them); successful logins are tripwires. If a notification arrives that you didn't initiate, you have seconds to react.
+The rest run on a schedule:
 
-### What actually reaches the phone
+| Source | When | Purpose |
+|---|---|---|
+| `healthcheck` | 15 min | Containers, VPN, units, hostnames, disks, backup age |
+| `vpn-watchdog` | 15 min | Reconnects a tunnel that passes no traffic |
+| `restart-loop-monitor` | 5 min | Flapping containers |
+| `temp-monitor` | 30 min | CPU and GPU temperature |
+| `restic-backup`, `backup-appdata` | nightly | Backup failed |
+| `image-freshness` | daily | Images that wait too long, or whose publisher has gone quiet |
+| `update-stable-services` | Sun, Wed | What was updated, what was rolled back |
+| `docker-cleanup` | weekly | Stopped containers that someone should look at |
+| `weekly-reboot` | weekly | Rebooted, or why not |
+| `backup-verify` | weekly | Archives and dumps can be read |
+| `cert-expiry` | weekly | Certificates close to expiry |
+| `virus-scan` | weekly | rkhunter and chkrootkit findings |
+| `security-digest`, `weekly-report`, `storage-report` | weekly | Summaries |
 
-Every source above *can* push. What is allowed to push immediately is deliberately narrow:
+That makes **23 alerters**: 22 scripts share one `ntfy_send` function in `lib.sh`, and `npm-monitor.py` has its own.
 
-- **New or serious operational failures** — a container down, the tunnel or VPN broken, a disk past its threshold. Repeats of an already-reported failure are de-duplicated until it clears.
-- **Security anomalies** — logins, sudo, bans, watched-file changes, NPM scan patterns.
-- **Backup failures** — and also backups that *stopped succeeding*: the healthcheck alerts when an off-site job has not completed for more than 36 hours, because a job that never runs never fails either.
+### What reaches the phone
 
-Everything routine — the weekly security scan, the health snapshot, image-update reports, storage growth — is folded into **one Sunday summary** instead of a stream of separate weekly messages. The individual report scripts are kept in `scripts/` because each is a useful building block on its own.
+Every source *can* push. The rule is that a push should mean "do something":
 
-### Admin-noise filtering
+- **Broken now:** a container down, the tunnel or the VPN dead, a disk past its limit. The same failure is not repeated every 15 minutes; it comes back once a day until it is fixed, and once more when it is.
+- **Unexpected access:** a login that is not the operator from a known address, a banned address, a changed key file.
+- **Something that stopped happening:** a job that never runs never fails either. The healthcheck looks at the age of the last *success*, not for errors in a log.
 
-Without filtering, this stack would be unusable — your own `sudo apt update` would push to ntfy, every `systemctl enable` would fire `file-watcher`, every cron job would trigger SSH alerts. Three rules silence the self-noise:
+Routine is logged, not pushed. The operator's own logins and sudo used to push at low priority, and the only thing they taught was to dismiss notifications without reading.
 
-1. **`sudo-notify`** — only emits if `$PAM_TTY` matches `pts/*` or `tty[0-9]` (real interactive sessions). Cron, scripts, and PAM-internal sudo calls have empty or `?` TTY and are skipped.
-2. **`file-watcher`** — drops `ATTRIB` events (chmod/chown/touch) and skips `/etc/systemd/system/multi-user.target.wants/` (where `systemctl enable` creates symlinks). Only modify/create/delete/move on actual content.
-3. **`ssh-login-notify`** — origin-aware priority. Logins from `${ADMIN_IP_1}` or `${ADMIN_IP_2}` push at low priority and don't override Do Not Disturb. Anything from outside RFC1918 pushes at urgent priority.
+`docker-watcher` waits 25 seconds before it reports a crash. Most crashes are a restart that Docker handles by itself; the ones that matter are still down after that.
 
-The result: ntfy stays mostly quiet on a normal day. When it fires, it means something.
+### Locked topics
 
-### Authenticated ntfy
+`ntfy_send` reads a bearer token from the environment and passes it to `curl` on stdin, so it never shows in the process list. The ntfy server denies by default: knowing a topic's name is not enough to publish or read.
 
-The `ntfy_send` shim in `scripts/lib.sh` reads a Bearer token from `$NTFY_TOKEN` (env) or `~/scripts/.env`, and adds an `Authorization: Bearer …` header. Topics are deny-by-default on the ntfy server, so an attacker who learns the topic name still can't publish. Showcase forks of this repo can run unauthenticated by leaving `NTFY_TOKEN` unset — `ntfy_send` degrades gracefully.
+## Health
 
----
+`healthcheck.sh` runs every 15 minutes. The live version makes 76 checks: every expected container and its health state, both Mullvad exits, DNS, failed units in both the system's and the user's systemd, disk space, backup age, SMART and the public path through the tunnel. The published script covers the same areas in fewer lines.
 
-## Health layer — periodic safety net
+**Uptime Kuma** adds HTTP checks, for the container that reports healthy while the application behind it serves errors. **Scrutiny** follows SMART on all three disks.
 
-`scripts/healthcheck.sh` runs every 15 minutes and pushes to ntfy on failure. The live version runs 64 checks — containers and their health states, both Mullvad exits, DNS, disk thresholds, backup freshness, certificate age and the public path through the tunnel; the published script is a trimmed version of the same idea.
+## Can the alarms ring?
 
-**Uptime Kuma** adds HTTP checks against the services themselves, catching the case where a container reports healthy while the application behind it serves errors. It has no published port and is reached through NPM like everything else.
+An alert that cannot fire looks exactly like a system without problems. Several here could not, and each was found by [testing the alarm instead of reading it](lessons-learned.md#the-healthcheck-that-could-not-see-a-missing-container). So every new check is proven twice: once against a healthy system, and once against the fault it is meant to find.
 
-Glances, Scrutiny and Speedtest Tracker provide point-in-time dashboards for visual inspection. This layer is the last to know about a problem (15-minute window) but the most thorough — it catches what the events layer misses, such as a container that silently exits zero on its own healthcheck.
+## Why separate layers
 
----
-
-## Why this combination
-
-The three layers are mutually independent on purpose. Metrics requires Prometheus to be up. Events require systemd + ntfy. Health requires cron + the healthcheck script. If any one layer breaks, the other two still work. That's not a happy coincidence — it's why each is implemented separately rather than as one orchestrating system.
-
-For a single-host homelab this is enough. The last shared failure point is the host itself, which is why the tunnel-health e-mail from Cloudflare matters out of proportion to its simplicity; a separate monitoring host would be the next step.
+Metrics need Prometheus, logs need Loki, events need systemd and ntfy, health needs cron. If one breaks, the others still work. The last thing they share is the host itself, which is why the e-mail from Cloudflare matters more than its simplicity suggests. A probe on a separate machine would be the next step.

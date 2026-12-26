@@ -16,8 +16,8 @@ So this page is about *what's actually here* and *whether it's adequate* — not
 | RAM | 16 GB DDR4 + 2 GB swap file | The tight resource; Immich ML, Jellyfin, Nextcloud and the Postgres instances are the heavy hitters |
 | GPU | NVIDIA RTX 2060 (6 GB) | Jellyfin hardware transcode, Immich ML inference, Tdarr NVENC pipeline |
 | System | 512 GB NVMe SSD | OS + container runtime + `${APPDATA_DIR}` |
-| Bulk 1 | 4 TB HDD | `${MEDIA_DIR}` — movies, series, music, books |
-| Bulk 2 | 4 TB HDD | `${STORAGE_DIR}` — photos, Nextcloud data, downloads, local backup archives |
+| Bulk 1 | 4 TB HDD | `${MEDIA_DIR}` — movies, series, music, books, and the restic repository |
+| Bulk 2 | 4 TB HDD | `${STORAGE_DIR}` — photos, Nextcloud data, downloads, local archives |
 
 Scrutiny watches SMART on all three drives, including SSD wear.
 
@@ -25,20 +25,20 @@ Scrutiny watches SMART on all three drives, including SSD wear.
 
 | Component | Role |
 |---|---|
-| Gateway | ISP router (NAT). External access uses an outbound Cloudflare Tunnel, so no inbound port is needed. |
-| Switch | L2 unmanaged Gigabit |
+| Gateway | UniFi gateway with built-in Wi-Fi: firewall, intrusion prevention, guest VLAN. No port forwards. |
+| Switch | Small managed UniFi switch |
 | Host NIC | 1 GbE, static address, renamed to a stable interface name by MAC so firewall rules never point at a name that no longer exists |
 
-The box is a wired client — no Wi-Fi role. AdGuard Home on the host serves DNS for the whole LAN.
+The box is a wired client with no Wi-Fi role. AdGuard Home on the host serves DNS for the whole LAN. More in [network](network.md).
 
 ## Adequate, not optimal
 
 The honest summary of "is this hardware right for the job":
 
 - **CPU:** more than enough. The 9400F is mid-range Coffee Lake from 2019, and service workloads stay well below 10 % on average.
-- **RAM:** the constraint. 46 containers fit in 16 GB because the services that can balloon (Immich ML and server, Tdarr, Nextcloud, Prometheus and others) carry hard `mem_limit` caps. The swap file absorbs short peaks; another Postgres-backed service would be the point to add memory.
+- **RAM:** the constraint. 49 containers fit in 16 GB because the services that can balloon (Immich ML and server, Tdarr, Nextcloud, Prometheus and others) carry hard `mem_limit` caps. The swap file absorbs short peaks; another Postgres-backed service would be the point to add memory.
 - **GPU:** the RTX 2060 is overkill for the homelab role (it was bought for gaming) but happens to be ideal for NVENC + CUDA ML. Effectively a free upgrade by virtue of already being there.
-- **Disks:** 4 TB × 2 was sized for personal media; `${MEDIA_DIR}` is at 91 % (2026-11-07) and is the next bottleneck.
+- **Disks:** 4 TB × 2 was sized for personal media; `${MEDIA_DIR}` is at 93 % (2026-12-26) and is the next bottleneck.
 - **No UPS:** identified gap — on the list.
 
 ## Capacity headroom

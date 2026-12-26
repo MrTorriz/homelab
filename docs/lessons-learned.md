@@ -1,57 +1,133 @@
 # Lessons learned
 
-Short write-ups of things that went wrong or nearly did, what the root cause was, and what changed afterwards. Dates are when the problem was found.
+Things that went wrong or nearly did: the cause, and what changed. Newest first. The date is when the problem was found.
 
-## A firewall rule that matched nothing for ten weeks
+| Found | Lesson |
+|---|---|
+| 2026-12-26 | [The healthcheck that could not see a missing container](#the-healthcheck-that-could-not-see-a-missing-container) |
+| 2026-12-20 | [An update that passed every check and served nothing](#an-update-that-passed-every-check-and-served-nothing) |
+| 2026-12-18 | [A read-only socket is not read-only](#a-read-only-socket-is-not-read-only) |
+| 2026-12-09 | [The outage that silenced its own alarm](#the-outage-that-silenced-its-own-alarm) |
+| 2026-12-05 | [A driver that was updated but not loaded](#a-driver-that-was-updated-but-not-loaded) |
+| December 2026 | [The image that stopped moving](#the-image-that-stopped-moving) |
+| October 2026 | [The tunnel that could not reach its edge](#the-tunnel-that-could-not-reach-its-edge) |
+| October 2026 | [A fail-closed guard that closed too late](#a-fail-closed-guard-that-closed-too-late) |
+| 2026-09-13 | [Moving a live system without trusting the move](#moving-a-live-system-without-trusting-the-move) |
+| 2026-08-29 | [A firewall rule that matched nothing for ten weeks](#a-firewall-rule-that-matched-nothing-for-ten-weeks) |
+| 2026-08-29 | [Backups that had never been restored](#backups-that-had-never-been-restored) |
+| 2026-07-04 | [One service starved the rest](#one-service-starved-the-rest) |
 
-**Found:** 2026-08-29, during a security review of the whole chain.
+## The healthcheck that could not see a missing container
 
-The `DOCKER-USER` chain is where host-level rules for published container ports belong, because Docker's own NAT runs before UFW sees the traffic. The rule restricting those ports to admin clients referenced the NIC by name — and the name belonged to the bare-metal install. After the move into a VM the interface had a different name, so the rule matched nothing. Every published container port was reachable from the whole LAN, including admin interfaces that should only have been reachable through the reverse proxy.
+**Found:** 2026-12-26, while reviewing the scripts in this repo.
 
-Nothing looked wrong: the rule was in the file, the comment above it described exactly the right threat, and `ufw status` listed it without complaint. The **packet counters** told the truth — `0 pkts` on a rule that should see traffic every minute.
+The check for running containers was one line: `docker ps | grep -qw "$name"`. It looks right. But `-w` treats a hyphen as the end of a word, so a running `nextcloud-db` also matched `nextcloud`. The application could be gone and the check would pass, because its database was still up.
 
-A plain rename would not have been enough either. DNAT happens in `nat PREROUTING`, before the filter chain, so a rule matching `--dports 80,443` sees the *container* port, not the published one. The rule now matches on the original destination with `--ctorigdstport`, and the NIC gets a stable name from its MAC address.
+It was not the only alarm that could not ring. The same weeks turned up four more:
 
-**What changed:** firewall reviews read packet counters, not config text, and every test runs from a source that is *not* on the allowlist — testing from an admin workstation gives a false pass.
+- **A comparison that crashed.** `count=$(grep -c … || echo 0)` gives two zeros when nothing matches, because `grep -c` prints its own `0` *and* fails. The number test after it was a syntax error exactly when it was needed.
+- **A log watcher that understood no lines.** Its pattern did not match the proxy's format: 0 of 400 lines parsed, and it reported a quiet network.
+- **The same watcher, again.** Once it could read the lines, every visitor through the tunnel had the tunnel container's internal address, and internal addresses were ignored. It needed the real client address from Cloudflare, trusted only when the request comes from the tunnel.
+- **A failed job nobody asked about.** `systemctl --failed` lists the system's units. A timer in the user's own systemd instance failed on almost every run for five days, and nothing looked there.
 
-## One service starved the rest
+**What changed:** names are compared exactly, unparsed lines are counted and reported, and the healthcheck asks both systemd instances. More important is the rule: a new check is run against the fault it is supposed to find, before it is trusted. A silent alarm and a healthy system look the same.
 
-**Found:** 2026-07-04.
+## An update that passed every check and served nothing
 
-An Immich machine-learning job and an ffmpeg transcode overlapped and ate the VM's memory. The box went into swap thrashing, and the symptom users saw was not a slow Immich but the Cloudflare tunnel returning errors for every external hostname.
+**Found:** 2026-12-20.
 
-**What changed:** hard `mem_limit` caps on every service that can balloon (21 of 46 containers today), a 2 GB swap file with low swappiness for short peaks, and a rule that every new heavy service gets a cap on day one. An over-limit container is OOM-killed and restarted on its own; the rest of the host keeps working.
+The nightly update job replaced a container, waited, saw it running without restarts, and reported success. The new image had been published without the application in it. The web server inside answered `200 OK` with its default page, and the service had no healthcheck of its own, so there was nothing left to fail. It came to light when a dashboard card showed an error the next day.
+
+**What changed:** the service now has a healthcheck that asks for something only the application can answer, JSON from its own API. With that in place the update job rolls back by itself. *Running* means the process exists, and `200` means that something answered.
+
+## A read-only socket is not read-only
+
+**Found:** 2026-12-18.
+
+cAdvisor was set up like in most guides, with `/`, `/var/run` and `/var/lib/docker` mounted read-only. Those directories contain the Docker socket, the containerd socket and the VPN daemon's control socket. The `:ro` flag protects the *file*: it cannot be deleted or replaced. It does not stop a process from connecting to the socket and sending commands. A compromised metrics exporter could have started a privileged container, or turned off the VPN.
+
+**What changed:** cAdvisor now sees only `/proc` and `/sys`, has no capabilities, and reads Docker through the same proxy as the dashboards. It also needs one call to containerd, so a small nginx container without a network lets exactly that call through and answers `403` to everything else ([nginx.conf](../docker/containerd-proxy/nginx.conf)). The price is per-container disk usage, which nobody looked at.
+
+## The outage that silenced its own alarm
+
+**Found:** 2026-12-09.
+
+The VPN stopped connecting for more than a day. The most likely cause was the dullest one: the prepaid account had run out. Lockdown mode did its job, and nothing left the host outside the tunnel. That included the alarm. Push notifications reach the phone over the internet, so the alert about the dead tunnel had to go through the dead tunnel.
+
+**What changed:** the healthcheck warns 14 days before the account expires, and so does the login banner. The general problem remains: a host cannot report its own isolation. What arrives then is Cloudflare's e-mail about the tunnel, sent from outside.
+
+## A driver that was updated but not loaded
+
+**Found:** 2026-12-05.
+
+An unattended update replaced the NVIDIA driver's files while the old kernel module was still loaded. From then on the two versions disagreed, `nvidia-smi` failed, and any container that restarted would have lost the GPU.
+
+**What changed:** the GPU driver is excluded from unattended updates and updated by hand, followed by a reboot. A weekly job reboots the host only when something needs it, and only if backups, VPN, disks and the driver build are in order first.
+
+## The image that stopped moving
+
+**Found:** December 2026.
+
+Grafana had not been updated for half a year, and no one had noticed, because every update check said it was current. It was: the publisher had stopped releasing under that image name and moved to another. `latest` still pointed at the last build. cAdvisor had done the same thing earlier, with a new registry.
+
+**What changed:** [`image-freshness.py`](../scripts/monitoring/image-freshness.py) asks the opposite question. Besides "is there a newer image?" it alerts when the *newest* image is itself more than 60 days old. An update check that finds nothing has two explanations, and only one of them is good.
 
 ## The tunnel that could not reach its edge
 
 **Found:** October 2026.
 
-External access went down while every service worked locally. The tunnel daemon could not complete a connection to Cloudflare's edge on its transport port from the VPN exit — not on the original relay and not on ten others. The exact point where it was blocked was never pinned down.
+External access went down while every service worked locally. The tunnel daemon could not reach Cloudflare's edge on its transport port from the VPN exit, neither on the original relay nor on ten others. Exactly where it was blocked was never established.
 
-The easy fix would have been to let `cloudflared` bypass the VPN. That would have put tunnel traffic on the ISP connection, which this setup does not allow. Instead `cloudflared` now shares the network namespace of a small WARP client container: WARP's own transport runs over 443 inside the Mullvad tunnel, and an nftables rule in the sidecar rejects the tunnel port on any interface other than WARP's. See [`docker/cloudflare-egress/`](../docker/cloudflare-egress/README.md).
+The easy fix would have been to let `cloudflared` bypass the VPN, which would have put its traffic on the ISP connection. Instead `cloudflared` shares the network namespace of a small WARP client. WARP's transport runs over 443 inside the Mullvad tunnel, and a rule in the sidecar rejects the tunnel port on any other interface. See [`docker/cloudflare-egress/`](../docker/cloudflare-egress/README.md).
 
-**What changed:** besides the sidecar, Cloudflare's tunnel-health e-mail is now enabled, so an outage is reported by something that does not run on the host.
+**What changed:** besides the sidecar, Cloudflare's tunnel-health e-mail is on, so an outage is reported by something that does not run on the host.
 
 ## A fail-closed guard that closed too late
 
 **Found:** October 2026, after a 33-hour outage.
 
-The VPN client ships an early-boot unit that blocks all traffic until the daemon is up, and the network stack was configured to require it — exactly what a leak-proof setup wants. Then an unattended security update made the service-restart helper restart the network daemon. Because the blocking unit was a one-shot that re-ran whenever the network daemon started, it laid its "block everything" rules over the running VPN's firewall. The client still reported *Connected*, but every connection was refused. Nothing leaked; nothing worked either. The healthcheck alerted, the VPN job saw a DNS failure and backed off, and a manual reconnect fixed it instantly.
+The VPN client has an early-boot unit that blocks all traffic until the daemon is up, and the network stack was set to require it. That is what a leak-proof setup wants. Then an unattended security update restarted the network daemon. The blocking unit was a one-shot that ran again whenever the network daemon started, so it laid its "block everything" rules over the running VPN's firewall. The client still said *Connected* while every connection was refused. Nothing leaked, and nothing worked.
 
-**What changed:** the early-boot block now skips itself when the daemon is already running, and the VPN job reconnects a dead tunnel instead of only reporting it. A controlled restart of the network daemon afterwards confirmed the host stays online. The lesson generalizes: a fail-closed mechanism also has to know when it is no longer the right moment to close — and a status that says *Connected* is a claim, not a test.
-
-## Backups that had never been restored
-
-**Found:** 2026-08-29.
-
-The backup jobs had been green for months, but no backup had ever been restored. The review found the restore guide pointing at an archive format that was no longer produced and at an off-site path that did not exist, and found that the VPN client's own state directory was not backed up at all.
-
-**What changed:** the guide was rewritten against what the jobs actually produce, and restores are now tested for real — first a single service end-to-end, later all six database dumps restored into isolated instances and read back. See [disaster recovery](disaster-recovery.md#restore-tests).
+**What changed:** the early-boot block skips itself when the daemon is already running, and the watchdog reconnects a dead tunnel instead of only reporting it. A fail-closed mechanism also has to know when it is too late to close. And *Connected* is a claim, not a test.
 
 ## Moving a live system without trusting the move
 
 **Done:** 2026-09-13.
 
-Removing the hypervisor meant writing the VM's disk onto the physical SSD — a one-way operation on the only copy of the system, on a machine with two data disks that must never be touched. The approach was to make every step provable before taking the next one: a cold export verified by a full SHA-256 read-back, an earlier full copy downloaded back from encrypted off-site storage and compared byte for byte, a lab boot with service tests, the data disks held kernel read-only for the whole switch, and a full read-back of the SSD against the source hash before first boot.
+Removing the hypervisor meant writing the VM's disk onto the physical SSD: a one-way operation on the only copy of the system, in a machine with two data disks that must never be touched. So every step had to be provable before the next one:
 
-**What it gave:** the same installation on bare metal, verified container by container after the first normal boot, with no data disk ever mounted writable during the switch. Details of the old layer: [proxmox-homelab](https://github.com/MrTorriz/proxmox-homelab).
+1. A cold export, verified by a full SHA-256 read-back
+2. An earlier full copy fetched back from storage and compared byte for byte
+3. A boot in an isolated lab, with service tests
+4. Data disks held read-only by the kernel during the whole switch
+5. A full read-back of the SSD against the source hash before the first boot
+
+**What it gave:** the same installation on bare metal, verified container by container, without a data disk ever being mounted writable. The old layer is described in [proxmox-homelab](https://github.com/MrTorriz/proxmox-homelab).
+
+## A firewall rule that matched nothing for ten weeks
+
+**Found:** 2026-08-29, during a security review.
+
+Docker publishes ports with its own NAT rules, ahead of UFW, so host rules for them belong in the `DOCKER-USER` chain. The rule there named the network card, and the name came from the bare-metal install. After the move into a VM the card had another name, and the rule matched nothing. Every published port was open to the whole LAN, including admin pages that should only have been reachable through the proxy.
+
+Nothing looked wrong. The rule was in the file, its comment described exactly the right threat, and `ufw status` listed it. The **packet counter** told the truth: `0 pkts` on a rule that should see traffic every minute.
+
+Renaming would not have been enough. The destination is rewritten before the filter chain, so `--dports 80,443` sees the *container's* port and not the published one. The rule now matches the original port with `--ctorigdstport`, and the card gets its name from its MAC address.
+
+**What changed:** firewall reviews read packet counters, not configuration. Tests run from a machine that is *not* on the allowlist, because an admin computer always gets through.
+
+## Backups that had never been restored
+
+**Found:** 2026-08-29.
+
+The backup jobs had been green for months, and nothing had ever been restored. The restore guide pointed at an archive format that was no longer produced and a path that did not exist. The VPN client's state was not backed up at all.
+
+**What changed:** the guide was rewritten from what the jobs actually produce. Restores are tested for real, first one service, then all six databases, and since November 2026 by a job every month. See [restore tests](disaster-recovery.md#restore-tests).
+
+## One service starved the rest
+
+**Found:** 2026-07-04.
+
+A machine-learning job and a transcode overlapped and used up the memory. The host went into swap, and what users saw was not a slow photo app but the tunnel returning errors for every hostname.
+
+**What changed:** hard `mem_limit` on every service that can balloon, a small swap file for short peaks, and a rule that a new heavy service gets its cap on day one. A container that passes its limit is killed and restarted alone.

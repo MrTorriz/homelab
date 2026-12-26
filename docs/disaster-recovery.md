@@ -1,176 +1,135 @@
-# Disaster Recovery
+# Disaster recovery
 
-What happens if the host dies tonight. RTO/RPO targets, backup strategy, the recovery procedure, and which parts of it have actually been tested.
-
----
+What happens if the host dies tonight: what is backed up, how it comes back, which parts have been tested, and which risk is accepted.
 
 ## Targets
 
-| Metric | Target | What it means |
+| Target | Value | Meaning |
 |---|---|---|
-| **RTO** (Recovery Time Objective) | < 4 hours | Time from "host is dead" to "all services up on a replacement" |
-| **RPO** (Recovery Point Objective) | < 24 hours | Maximum acceptable data loss (since last backup) |
+| **RTO**, time to recover | < 4 hours | From "the host is dead" to "services are up on a replacement" |
+| **RPO**, data lost | < 24 hours | Since the last nightly backup |
 
-These are targets for a single-host homelab, not SLAs. The constraint is that the appdata backup runs once daily at 04:00 UTC.
+These are goals for a home server, not promises. New photos and documents usually still exist on the device they came from, so the real loss is often smaller.
 
-For data that can't tolerate 24 h loss (Nextcloud documents being actively edited, Immich photos taken today), the practical RPO is closer to "since the last sync from the source device" because the device itself still has the original.
+## What is backed up
 
----
-
-## Backup strategy — 3-2-1
-
-Three copies, two media, one off-site.
-
-| Copy | Where | When | Script |
+| Copy | Where | When (UTC) | Script |
 |---|---|---|---|
-| **Live** | Host NVMe + data HDDs | Continuous | n/a |
-| **Local archive** | Storage HDD, separate from the system disk | Daily 04:00 UTC | [`scripts/backup/backup-appdata.sh`](../scripts/backup/backup-appdata.sh) |
-| **Off-site, encrypted** | rclone crypt to cloud storage | Daily 04:30 UTC | [`scripts/backup/offsite-backup.sh`](../scripts/backup/offsite-backup.sh) |
-| **Off-site system archive** | rclone crypt to cloud storage | Weekly, Sunday 12:00 UTC | [`scripts/backup/systemfiles-offsite.sh`](../scripts/backup/systemfiles-offsite.sh) |
-| **Verification** | Integrity and freshness checks | Weekly, Monday 07:00 UTC | [`scripts/backup/backup-verify.sh`](../scripts/backup/backup-verify.sh) |
+| **Snapshot**, encrypted and deduplicated | Media HDD | Daily 02:45 | [`restic-backup.sh`](../scripts/backup/restic-backup.sh) |
+| **System disk**, same repository | Media HDD | Sundays | the same |
+| **Archive**, plain `tar.gz`, two latest kept | Storage HDD | Daily 04:00 | [`backup-appdata.sh`](../scripts/backup/backup-appdata.sh) |
 
-The published scripts are sanitized ports of the live ones. Both nightly jobs take **consistent database dumps first** — `pg_dumpall` for the Postgres containers, `sqlite3 .backup` for the SQLite services ([`dumps.lib.sh`](../scripts/backup/dumps.lib.sh)) — and publish them only when every dump succeeded and is non-empty, with a manifest of what was written. The archive is written under a temporary name and published with a rename; a failed dump or a failed `tar` aborts loudly instead of shipping a partial backup, and the weekly verifier checks every listed dump inside the newest archive ([`verify-backup-archive.py`](../scripts/backup/verify-backup-archive.py)). A missing success is treated like a failure: the success marker is only written after an error-free run, and the healthcheck alerts if an off-site job has not completed for more than 36 hours.
+The live data is on the SSD and the storage disk, and the snapshots are on the third disk. Any single disk can die without taking both the data and its backup with it.
 
-### What's in the backup
+Two formats on purpose. restic gives history, encryption and deduplication, but needs its password and a working restic. The archive can be opened with `tar` on any machine.
 
-- All container appdata (`${APPDATA_DIR}/*`) — config and state, with live database directories excluded in favour of their dumps
-- Compose files and `.env` files (encrypted off-site)
-- The VPN client's own state, so a restored host keeps its device identity
-- The system itself, weekly: root, `/boot` and EFI filesystems plus the installed package list
-- Photo originals, nightly: the Immich library, with changed or deleted files kept in a dated trash folder for 30 days; thumbnails and transcoded video are left out because Immich rebuilds them
+**In the backup:** container configuration, consistent dumps of all six databases, photo originals, the files in Nextcloud, Compose and environment files, the VPN client's state, and once a week the system disk itself.
 
-### What's NOT backed up
+**Not in the backup:** films and series, read-only mirrors of other computers, downloads, transcoder cache, thumbnails that Immich rebuilds, container images, and logs.
 
-- Media files (`${MEDIA_DIR}`) — replaceable, too large to copy off-site economically
-- Bulk downloads and transcoder cache on `${STORAGE_DIR}`
-- Container images — pulled fresh from registries on restore (the self-built sidecar is rebuilt from its Dockerfile)
+**Retention:** 7 daily, 4 weekly and 6 monthly snapshots; 8 weekly copies of the system disk. The whole repository is 35 GB.
 
----
+### Rules the scripts follow
+
+- **Dump first.** A copy of a running Postgres directory is not a backup. The scripts use `pg_dumpall` and `sqlite3 .backup`, and one failed or empty dump aborts the run.
+- **Check the disk before writing.** A missing mount must never turn into a backup on the system disk.
+- **Publish by rename.** An archive gets its real name only when it is complete.
+- **Mark success, not failure.** A marker is touched only after a run without errors, and the healthcheck alerts on its age. A job that never starts never fails either.
+- **Read it back.** `restic check` re-reads part of the data every Sunday, and [`backup-verify.sh`](../scripts/backup/backup-verify.sh) opens the newest archive and every dump inside it.
+
+## The accepted risk
+
+**There is no copy outside the house.** Until November 2026 the backups also went to cloud storage, encrypted. That ended by decision when the subscription did.
+
+| Event | Covered? |
+|---|---|
+| A deleted file, a broken upgrade, a corrupt database | Yes, by snapshots |
+| A dead disk, any one of the three | Yes, by the copy on another disk |
+| A dead motherboard or power supply | Yes, the disks move to another machine |
+| Ransomware or an attacker with root | Partly: the repository is on the same host and can be destroyed |
+| Fire, theft, flood | **No** |
+
+The last two rows are the reason the usual advice is 3-2-1. This setup is not that, and it is written down here so that nobody, including the operator, believes otherwise. A disk that is rotated out of the house would close the gap without a subscription.
 
 ## Restore tests
 
-Untested backups are a guess. What has actually been restored:
+An untested backup is a guess. What has been restored:
 
 | Date | Test | Result |
 |---|---|---|
-| 2026-08-29 | ntfy pulled from the encrypted off-site copy, started in a throwaway container against the restored data | `integrity_check` ok, all users present, config identical, health endpoint `200`, anonymous publish `403` |
-| 2026-09-09 | Full cold copy of the system disk downloaded back from encrypted off-site storage | All files decrypted and compared, zero differences |
-| 2026-09-13 | The move from VM to bare metal — a block-level restore of the system disk onto the physical SSD | Full SSD read-back matched the source hash; all containers healthy after first boot |
-| 2026-10-11 | All six database dumps from the nightly archive restored into isolated instances and read back | All six restored; production and data disks untouched; test copies removed afterwards |
+| 2026-08-29 | One service from the backup, started in a throwaway container | Data intact, users and configuration identical, service answered |
+| 2026-09-13 | The whole system disk, block by block, from VM to physical SSD | Read back and matched the source hash; every container healthy |
+| 2026-10-11 | All six database dumps, loaded into isolated instances | All six restored and read back |
+| 2026-11-12 | The weekly copy of the system files | Checksums matched, everything unpacked |
+| 2026-12-25 | Dumps and configuration files from restic | Complete, and identical to live |
 
-Still open: a full application-level restore drill from the appdata archive onto a clean install, and a restore test of the weekly system archive.
+The restic test now runs by itself on the first Monday of every month, and the healthcheck alerts if it stops succeeding.
 
----
+Still open: a full rebuild on an empty machine, timed from start to finish.
 
-## Recovery scenarios
+## Scenario A: one service is broken
 
-### Scenario A — Single container corrupted
-
-**Likelihood:** Most common.
+The most common case. About ten minutes.
 
 ```bash
-# Stop the bad container
-cd "${COMPOSE_DIR}" && docker compose stop "${SERVICE}"
+cd "$COMPOSE_DIR" && docker compose stop "$SERVICE"
 
-# Restore its appdata from last night's archive
-tar -xzf "${BACKUP_DIR}/appdata_backup_$(date +%F).tar.gz" \
-    -C /tmp/restore "appdata/${SERVICE}"
-rsync -a --delete "/tmp/restore/appdata/${SERVICE}/" "${APPDATA_DIR}/${SERVICE}/"
+restic snapshots --tag nightly                   # pick a snapshot from before the fault
+restic restore <snapshot> --target /var/tmp/restore --include "$APPDATA_DIR/$SERVICE"
 
-# Bring it back up
-docker compose up -d "${SERVICE}"
+mv "$APPDATA_DIR/$SERVICE" "$APPDATA_DIR/$SERVICE.broken"
+mv "/var/tmp/restore$APPDATA_DIR/$SERVICE" "$APPDATA_DIR/$SERVICE"
+docker compose up -d "$SERVICE"
 ```
 
-For a database-backed service, start its database container empty and load the dump instead of copying a data directory.
+A service with a database gets an empty database container and the dump loaded into it, never a copied data directory. Keep the `.broken` directory until the service has proven itself.
 
-RTO: 5–10 minutes per service.
+## Scenario B: the system disk is gone, the data disks are fine
 
-### Scenario B — System disk lost, data disks intact
+Two to three hours.
 
-**Likelihood:** Uncommon but plausible (failed SSD, failed update).
+1. Install Ubuntu 26.04 on a new SSD.
+2. Identify the data disks by **serial number and filesystem UUID**, never by `sdX`. Mount them. Never format or repartition them.
+3. Apply the baseline from this repo: `security/ufw-baseline.sh`, fail2ban, SSH, sysctl.
+4. Restore the VPN client's state, bring the tunnel up in lockdown mode and check the exit **before** any download client starts.
+5. Restore Compose files, environment files and `${APPDATA_DIR}` from restic.
+6. Start the databases empty and load the dumps. Then `docker compose up -d` for the rest.
+7. Run `healthcheck.sh` and `vpn-killswitch-check.sh`.
 
-1. Install Ubuntu 26.04 on a replacement SSD, or restore the weekly system archive onto it
-2. Identify the data disks by serial number and filesystem UUID — never by `sdX` letter — and mount them; never format or repartition them
-3. Apply the security baseline from this repo (`security/ufw-baseline.sh`, fail2ban jail, SSH config, sysctl)
-4. Restore the VPN client state, bring the tunnel up in lockdown mode and verify both exits **before** any download client starts
-5. Restore `${APPDATA_DIR}` from the latest archive, excluding database directories
-6. Start the database containers empty, load the dumps, then start the rest: `cd docker && docker compose up -d`
+## Scenario C: the whole machine is gone
 
-RTO: 2–3 hours.
+**The disks survived** (a dead motherboard): move them to another computer and continue from B.
 
-### Scenario C — Total host loss (fire/theft/flood)
+**The disks are gone too:** the configuration in this repo and its private counterpart can rebuild the services in an evening. Photos and documents are lost, except for what is still on phones and computers. This is the risk described above.
 
-**Likelihood:** Rare, but the reason off-site backup exists.
+## Scenario D: an attacker or ransomware
 
-1. New hardware, fresh Ubuntu 26.04 install
-2. Pull this repo
-3. Pull the encrypted off-site backup via rclone
-4. Decrypt with the rclone crypt keys (stored in a password manager and on paper — *not* on the host)
-5. Continue as Scenario B from step 3
-6. Reattach to the Cloudflare Tunnel (the token is in the restored `.env`; the tunnel can be recreated from the Cloudflare dashboard)
-7. Update AdGuard DNS rewrites if the LAN IP changed
-
-RTO: 4–8 hours assuming hardware is on hand. Add hardware-procurement time otherwise.
-
-Media is a separate question — `${MEDIA_DIR}` content would have to be re-acquired. The recovery target above does **not** include media restoration; the homelab is functionally up without it.
-
-### Scenario D — Ransomware on the host
-
-**Likelihood:** Rare given UFW + fail2ban + tunnel ingress, but worth planning for.
-
-1. Power off immediately. Do not reboot.
-2. Boot rescue media. Confirm extent of encryption.
-3. Treat as Scenario B or C — do **not** restore from the most recent backup if the encryption may have run before backup time.
-4. Restore from a verified-clean older archive (the weekly `backup-verify.sh` log tells you which is last-known-good).
-5. Audit how it got in before bringing services back online.
-
-RTO: 6–24 hours including forensics.
-
----
-
-## Recovery checklist (for the 03:00 case)
-
-Print this out. Keep it with the off-site backup keys.
-
-- [ ] Identify failure mode (which scenario above)
-- [ ] If A or B: don't reboot anything else until you've understood scope
-- [ ] Pull latest off-site backup metadata to verify it's recent
-- [ ] If new hardware: install Ubuntu 26.04, set static LAN IP
-- [ ] Identify data disks by serial/UUID; mount, never format
-- [ ] Clone this repo
-- [ ] Restore `.env` files (encrypted, from off-site)
-- [ ] Apply security baseline (`ufw-baseline.sh`, fail2ban jail, SSH config, sysctl)
-- [ ] VPN up in lockdown mode; `vpn-killswitch-check.sh` passes
-- [ ] Restore `${APPDATA_DIR}`; load database dumps into empty databases
-- [ ] `docker compose up -d`
-- [ ] Verify all containers reach healthy state
-- [ ] Test external access via Cloudflare Tunnel
-- [ ] Send "all services restored" notification to ntfy
-
----
+1. Pull the network cable. Power off. Do not reboot.
+2. Boot from rescue media and find out what was touched, and when.
+3. Take a copy of the restic repository before anything else.
+4. Restore from a snapshot that is older than the intrusion, onto a clean installation.
+5. Rotate every secret: tokens, API keys, SSH keys, database passwords.
+6. Find the way in before anything goes online again.
 
 ## What this depends on
 
-**Bootstrap secrets** must survive the disaster:
-
-| Secret | Where it's stored | Why outside the host |
+| Secret | Kept | Without it |
 |---|---|---|
-| rclone crypt keys | Password manager + paper | Without them, the off-site backup is useless |
-| Cloudflare Tunnel token | Cloudflare dashboard (account survives) | Recreated on demand if needed |
-| Domain registrar credentials | Password manager | Needed to reissue certs if NPM state is lost |
-| VPN account | Password manager | The account number is all that is needed to sign in again |
+| restic password | Outside this host | The snapshots cannot be read by anyone |
+| VPN account number | Outside this host | No egress at all, since lockdown blocks everything else |
+| Cloudflare account | Outside this host | The tunnel cannot be recreated |
+| Domain registrar login | Outside this host | Certificates cannot be reissued |
 
-A backup is only as good as the secrets needed to use it. The single most important off-site item is the rclone crypt keys — guard them accordingly.
+A password manager that runs only on the server it is meant to restore is not a place to keep these.
 
----
+## Checklist for 03:00
 
-## Testing the plan
-
-The weekly `backup-verify.sh` is one half. The other half is restoring for real, on something that is not production:
-
-1. Restore into isolated containers or a throwaway machine, never over the live data
-2. Walk the relevant scenario end-to-end
-3. Time it
-4. Note what was missing or unclear in this doc — update
-
-This is the part most homelabs skip, and it is where this one found its worst gaps: a restore guide pointing at an archive format that was no longer produced, and VPN state that was not backed up at all ([lessons learned](lessons-learned.md#backups-that-had-never-been-restored)).
+- [ ] Which scenario is it? Change nothing until you know.
+- [ ] Is the newest snapshot recent, and older than the fault?
+- [ ] Data disks identified by serial number and mounted, not formatted
+- [ ] Firewall, SSH and fail2ban in place
+- [ ] VPN up in lockdown mode, and `vpn-killswitch-check.sh` passes
+- [ ] `${APPDATA_DIR}` restored, and the dumps loaded into empty databases
+- [ ] `docker compose up -d`, and every container healthy
+- [ ] External access tested from a phone on mobile data
+- [ ] What was missing from this page? Write it down now.

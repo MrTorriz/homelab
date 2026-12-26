@@ -10,9 +10,9 @@ What three months of virtualization showed:
 
 - **The hypervisor ended up hosting one production VM.** Two of the lab VMs were never installed, the other two were not kept, and the WireGuard gateway VM carried little more than keepalives.
 - **The layer was not free.** The workload VM was capped at 10 GB of the box's 16 GB, passthrough had to be maintained for the GPU and both disks, and there was a second OS with its own firewall to patch and audit. One migration side effect — a firewall rule still bound to the old NIC name — went unnoticed for ten weeks ([lessons learned](lessons-learned.md#a-firewall-rule-that-matched-nothing-for-ten-weeks)).
-- **Snapshots were the one real loss.** Pre-upgrade VM snapshots are replaced by the nightly appdata archive, a database copy and rollback tag before every stateful upgrade, and a weekly off-site archive of the system filesystems.
+- **Snapshots were the one real loss.** They are replaced by nightly restic snapshots, a weekly one of the system disk, and a database copy and rollback tag before every stateful upgrade.
 
-How it was moved back: no reinstall and no service-by-service rebuild. The VM's system disk was exported cold, verified by SHA-256 locally and against the encrypted off-site copy, booted in an isolated lab for service tests, and then written to the physical SSD with both data HDDs held kernel read-only for the entire switch. The result is the same installation, history and all, with `systemd-detect-virt` reporting `none` and the full 16 GB available. Network labs now run as GNS3 projects on the host, which covers the lab use case without a hypervisor.
+How it was moved back: no reinstall and no service-by-service rebuild. The VM's system disk was exported cold, verified by SHA-256 against an independent copy, booted in an isolated lab for service tests, and then written to the physical SSD with both data HDDs held kernel read-only for the entire switch. The result is the same installation, history and all, with `systemd-detect-virt` reporting `none` and the full 16 GB available. Network labs now run as GNS3 projects on the host, which covers the lab use case without a hypervisor.
 
 ## DNS: AdGuard Home over Pi-hole
 
@@ -43,7 +43,7 @@ Port forwarding requires:
 Cloudflare Tunnel needs:
 
 - An outbound connection from a daemon
-- An OAuth identity (Google in this case)
+- An identity provider for the login
 
 The home IP never appears in public DNS, and the tunnel needs no forwarded port. If the tunnel daemon fails, the worst case is "external access stops" — not "compromised endpoint exposed".
 
@@ -59,45 +59,73 @@ NPM gives a UI for cert management and proxy hosts. For a small, hand-tuned stac
 
 Single host, no rolling deploys needed, no autoscaling. Compose is the right tool. Kubernetes solves problems this stack doesn't have.
 
-## Updates: report automatically, apply deliberately
+## Updates: automatic where a rollback is cheap
 
-This stack used to let Watchtower update everything without an opt-out label every night. That was fast to maintain, but it meant a broken upstream release could land unattended at 02:00. Now:
+This has been changed twice, and both earlier versions were wrong in their own way.
 
-- **Watchtower runs in monitor-only mode** on the read-only socket proxy — it reports, it never replaces an image. diun adds a weekly image report.
-- **Container updates are applied in batches by hand**, followed by the full healthcheck (29 containers in one pass on 2026-10-30, all verified afterwards).
-- **Stateful services with migrations** — Immich, Nextcloud, Tdarr — are upgraded on their own, with a database copy and a rollback tag kept until the new version has proven itself.
-- **Two things stay automatic, behind guards:** Ubuntu security updates via unattended-upgrades, and a monthly `cloudflared` update that only runs under the backup lock, after an image integrity check, with a public before/after probe.
+1. **Everything, every night.** Watchtower replaced any image without an opt-out label. A broken release could land unattended on a database.
+2. **Nothing, ever.** Watchtower only reported, and updates were applied by hand. That was safe until the list grew long enough to be ignored.
+3. **Now: split by what a failure costs.**
+
+| Group | How | Why |
+|---|---|---|
+| 28 low-risk containers | Twice a week from the host: pull, tag the old image, recreate, check, roll back on failure | No state that a new version can damage |
+| Databases, Immich, Nextcloud, reverse proxy, DNS, torrent client, socket proxies | By hand, after the release notes, with a database copy and a rollback tag | A migration cannot be rolled back with an image |
+| cloudflared | Monthly, with a public probe before and after | It is the way in |
+| Ubuntu security updates | Unattended, except the GPU driver | [The driver needs a reboot](lessons-learned.md#a-driver-that-was-updated-but-not-loaded) |
+
+The job runs from the host's cron, so no container needs write access to Docker. Watchtower and diun still report. [`image-freshness.py`](../scripts/monitoring/image-freshness.py) covers what they cannot see: images that [stopped being published](lessons-learned.md#the-image-that-stopped-moving).
+
+The weak point is the check. It is only as good as the service's own healthcheck, which [one update proved](lessons-learned.md#an-update-that-passed-every-check-and-served-nothing).
 
 ## Memory caps: limits, not reservations
 
-After an Immich ML + ffmpeg burst starved the box and took the tunnel down with it ([lessons learned](lessons-learned.md#one-service-starved-the-rest)), every service that can balloon got a hard `mem_limit` — 21 of 46 containers today. They are ceilings, not reservations: nothing is allocated up front, and a 2 GB swap file with `vm.swappiness=10` absorbs short peaks. A container that hits its cap is OOM-killed and restarted on its own instead of dragging the host into swap.
+After an Immich ML + ffmpeg burst starved the box and took the tunnel down with it ([lessons learned](lessons-learned.md#one-service-starved-the-rest)), every service that can balloon got a hard `mem_limit`: 24 of 49 containers today. They are ceilings, not reservations: nothing is allocated up front, and a 2 GB swap file with `vm.swappiness=10` absorbs short peaks. A container that hits its cap is OOM-killed and restarted on its own instead of dragging the host into swap.
 
-## Monitoring: three layers plus one outside the box
+## Monitoring: independent layers, plus one outside the box
 
-The original setup was deliberately minimal — Glances + Scrutiny + a bash healthcheck pushing to ntfy. That answered "is anything broken right now?" but said nothing about *trends*. You don't notice GPU temp creeping up 4 °C per month until something dies.
+The first version was a script that asked "is anything broken?" every 15 minutes. It said nothing about trends, nothing about what had just happened, and nothing about why. Each of those became its own layer: metrics, events and logs. They are kept apart on purpose, so that one can break without blinding the others ([observability](observability.md)).
 
-So the stack runs **three independent monitoring layers** on the host:
+What they still share is the host. That is why Cloudflare's tunnel e-mail is part of the design: it arrives when the box is dead.
 
-1. **Metrics** — Prometheus (90 d retention, 15 s scrape) + Grafana, fed by node-exporter, cAdvisor and nvidia-gpu-exporter.
-2. **Events** — 19 ntfy callers in `scripts/` (cron jobs + systemd daemons + PAM hooks). Answers "what just happened that I need to know about?"
-3. **Health** — the bash `healthcheck.sh` every 15 minutes plus Uptime Kuma's HTTP checks. Answers "is anything broken?", including the services that report healthy while serving errors.
+## Logs: Loki and Alloy
 
-If Prometheus goes down, ntfy alerters still fire and the healthcheck still runs. The remaining shared failure point is the host itself, which is why **Cloudflare's tunnel-health e-mail** is configured as a fourth signal: if the tunnel goes down or degrades, an alert arrives even when the box is dead.
+Until December 2026 the logs were in the journal and in `docker logs`. That works while the container still exists and you know which one to ask. After a recreate, the evidence was gone.
 
-## Backups: archives with real dumps, encrypted off-site
+- **Loki over Elasticsearch or Graylog.** It indexes labels, not the text, and runs in about 150 MB of memory. A full-text index for one host would cost more than everything it watches.
+- **Alloy over Promtail.** Promtail is no longer developed.
+- **Grafana was already there.** No new interface, no new login.
+- **30 days.** Long enough to find the start of a problem, short enough to forget about the disk.
 
-- **Nightly local archive** of `${APPDATA_DIR}` (~20 GB) on the storage HDD, with SQL/SQLite dumps of the six databases taken first — a copy of a running Postgres directory is not a backup.
-- **Nightly encrypted off-site copy** with rclone's crypt backend, so the cloud provider only ever sees ciphertext.
-- **Weekly encrypted off-site archive of the system itself** — root, `/boot` and EFI filesystems plus the installed package list, taken live without downtime. Databases and appdata are left to the nightly dumps.
-- **Media is not backed up** — replaceable, and too large to copy off-site economically.
+Loki has no login, so it is on an internal network that only Alloy and Grafana can reach.
 
-Borg/restic would add deduplication and retention policies. At ~20 GB of appdata that buys little; the thing that actually mattered was proving restores work, which is now done (see [disaster recovery](disaster-recovery.md#restore-tests)).
+## Backups: restic, and no cloud
+
+Two changes in November 2026:
+
+- **restic replaced the nightly cloud sync.** Snapshots give history, where the old copy gave last night. Deduplication keeps 17 versions and the system disk in 35 GB.
+- **The copy outside the house was dropped.** The cloud subscription ended, and paying for a new one was considered and declined. This is a real step down in protection, and the [recovery plan](disaster-recovery.md#the-accepted-risk) says so in plain words.
+
+The local `tar.gz` archive stays next to it. It needs no password and no special tool, which is worth 12 GB.
+
+Borg would have done the same job. restic is one static binary, and its restore can read a single file straight from a snapshot, which is what the monthly test uses.
+
+## Network: a gateway that can say no
+
+The ISP's router could not block outbound DNS, show what a device was doing, or put guests on their own network. A UniFi gateway and a managed switch replaced it and the old unmanaged switch in December 2026.
+
+- **A guest network with its own VLAN** instead of sharing the password to everything.
+- **DNS that is enforced** instead of suggested ([network](network.md#dns)).
+- **Intrusion prevention**, which filled part of the gap described below.
+- **A separate network for smart-home devices was built and removed again.** There were no devices to put on it.
+
+OPNsense on a small PC would have given more control, for one more machine to patch. The gateway has no job other than being one.
 
 ## Network IDS: tried, and retired
 
 CrowdSec ran here first. For a single host most of its value — the community blocklist and bouncers across many machines — was out of reach, and `fail2ban` already produced the same bans from the same SSH and proxy logs with far fewer moving parts. It was replaced by Suricata in passive mode on the LAN interface, for the visibility CrowdSec did not give: lateral traffic, suspicious DNS, exploit signatures.
 
-Suricata did not come back after the move into the VM in June 2026, nor after the return to bare metal, and its reference config was removed in October 2026 rather than left to look deployed. What covers the ground today: `fail2ban` for brute force, a push for every SSH login, sudo and watched-file change, NPM scan detection, and an outbound-only network where nothing on the host is reachable from the internet. Lateral-movement visibility on the LAN is a known gap.
+Suricata did not come back after the move into the VM in June 2026, nor after the return to bare metal, and its reference config was removed in October 2026 rather than left to look deployed. What covers the ground today: intrusion prevention in the gateway since December 2026, `fail2ban` for brute force, alerts for unexpected logins and changed key files, and proxy scan detection. The gateway sees traffic that crosses it, not traffic between two devices on the same network, so lateral movement is still a known gap.
 
 ## What got removed and why
 
@@ -108,7 +136,9 @@ Suricata did not come back after the move into the VM in June 2026, nor after th
 | Authentik | Cloudflare Access + per-app auth is sufficient for a single user. Authentik was a service to maintain for a problem I didn't have. |
 | Paperless-ngx | OCR pipeline was used twice in six months. Not worth the running cost. |
 | CrowdSec | `fail2ban` covers brute force with fewer moving parts — see [Network IDS](#network-ids-tried-and-retired). |
-| Suricata | Not redeployed after June 2026; reference config removed in October 2026. |
+| Suricata | Not redeployed after June 2026; the gateway does this now. |
+| Off-site cloud backup | Ended with the subscription in November 2026 — see [Backups](#backups-restic-and-no-cloud). |
+| The ISP's router and an unmanaged switch | Replaced in December 2026 — see [Network](#network-a-gateway-that-can-say-no). |
 
 ## Nextcloud, second time around
 
@@ -122,6 +152,7 @@ It sits behind NPM at `nextcloud.${DOMAIN}` with its own Postgres 16 and Redis 7
 
 - UPS — identified gap
 - More RAM, before the next Postgres-backed service
-- Network visibility on the LAN, if the IoT side of the network grows
-- Off-site monitoring probe beyond the tunnel-health e-mail
+- A backup disk that is rotated out of the house
+- A probe on another machine, so an outage is reported while it lasts
+- The gateway's logs in Loki
 - Splitting the host: keep media/photos here, move security/observability to a separate small box, so a host outage doesn't blind the alerting
