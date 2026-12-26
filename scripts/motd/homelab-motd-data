@@ -16,6 +16,7 @@ Install as /usr/local/sbin/homelab-motd-data (root, 0755). Disks are named by
 """
 import datetime
 import json
+import math
 import os
 import re
 import sqlite3
@@ -57,6 +58,16 @@ def docker():
     }
 
 
+def account_days():
+    """Days left on the Mullvad account (the daemon's cached value, no web call), or None."""
+    rc, out = run(["mullvad", "account", "get"], timeout=10)
+    m = re.search(r"Expires at:\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", out) if rc == 0 else None
+    if not m:
+        return None
+    exp = datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    return math.floor((exp - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400)
+
+
 def vpn():
     rc, out = run(["mullvad", "status", "-v"])
     if rc is None:
@@ -72,6 +83,7 @@ def vpn():
         "city": place.group(1).strip() if place else "",
         "ipv4": place.group(2) if place else "",
         "iface": iface.group(1) if iface else "",
+        "days_left": account_days(),
         "lockdown": "Lockdown Mode" in out,
     }
 

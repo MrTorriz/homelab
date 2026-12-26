@@ -22,14 +22,16 @@ ntfy_send() {
     token=$(grep -E "^NTFY_TOKEN=" "$HOME/scripts/.env" 2>/dev/null \
             | cut -d= -f2- | tr -d "'\"")
   fi
-  local auth=()
-  [[ -n "$token" ]] && auth=(-H "Authorization: Bearer $token")
-  curl -sf --max-time 10 -X POST "$(ntfy_url)" \
-    "${auth[@]}" \
-    -H "Title: $title" \
-    -H "Priority: $prio" \
-    -H "Tags: $tags" \
-    -d "$body" >/dev/null
+  # The token goes in on stdin (-H @-): as an argument it would show up in the
+  # host's process list. Returns curl's status, so callers can tell a push that
+  # was refused (401/403) from one that was delivered.
+  if [[ -n "$token" ]]; then printf 'Authorization: Bearer %s\n' "$token"; fi \
+    | curl -sf --max-time 10 -X POST "$(ntfy_url)" \
+        -H @- \
+        -H "Title: $title" \
+        -H "Priority: $prio" \
+        -H "Tags: $tags" \
+        -d "$body" >/dev/null
 }
 
 log_rotate() {
@@ -44,8 +46,9 @@ log_rotate() {
 
 single_instance() {
   # Hold a kernel lock (flock on FD 9) for the lifetime of the script.
-  # Jobs that share a NAME never overlap; the backup and off-site jobs use
-  # "backup_pipeline" because both write the same database dump directory.
+  # Jobs that share a NAME never overlap. The nightly archive holds
+  # "backup_pipeline"; the container updates and the weekly reboot take the
+  # same lock file, so neither can start in the middle of a backup.
   # The kernel releases the lock when the process dies, even after kill -9,
   # so a crash can never leave a stale lock behind.
   local name="${1:-$(basename "$0" .sh)}"

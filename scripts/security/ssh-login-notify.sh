@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # ssh-login-notify.sh — Invoked by pam_exec.so on SSH session open.
-# Reads PAM env (PAM_USER, PAM_RHOST, PAM_TYPE, PAM_SERVICE) and pushes a ntfy
-# alert with priority scaled by source: LAN admin=low, LAN=default, Docker/VPN=default, EXTERNAL=urgent.
+# Reads PAM env (PAM_USER, PAM_RHOST, PAM_TYPE, PAM_SERVICE).
+#
+# The operator's own logins from the LAN are only logged. Automation opens a
+# session per command, and at more than 1,300 pushes a day nobody reads the one
+# that matters. Pushed instead: any other user from the LAN (high), a source on
+# the Docker or VPN networks (default) and an external address (urgent).
 set -uo pipefail
 
 [ "${PAM_TYPE:-}" = "open_session" ] || exit 0
@@ -14,12 +18,17 @@ USER="${PAM_USER:-?}"
 HOST="${PAM_RHOST:-?}"
 TIME=$(date '+%H:%M:%S')
 
+OPERATOR="${OPERATOR:-admin}"
+LAN_PREFIX="${LAN_PREFIX:-192.0.2.}"       # your LAN, e.g. the first three octets
+
+if [[ "$USER" == "$OPERATOR" && "$HOST" == "$LAN_PREFIX"* ]]; then
+  logger -t ssh-login "routine login: $USER from $HOST"
+  exit 0
+fi
+
 case "$HOST" in
-  "${ADMIN_IP_1:-}"|"${ADMIN_IP_2:-}")
-    PRIORITY="low"; TAG="key"; LOC="LAN-admin"
-    ;;
-  192.168.*)
-    PRIORITY="default"; TAG="key"; LOC="LAN"
+  "$LAN_PREFIX"*)
+    PRIORITY="high"; TAG="warning,key"; LOC="LAN"
     ;;
   10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
     PRIORITY="default"; TAG="key"; LOC="Docker/VPN"

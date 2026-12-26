@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -IS
 """SSH login banner in the style of a fastfetch screen.
 
-Fast values (load, memory, disks, uptime, backup and offsite age, updates, reboot,
+Fast values (load, memory, disks, uptime, backup and restic age, updates, reboot,
 last login) are read live. Slow values (docker, Mullvad and leak checks, tunnel,
 disk health, fail2ban, cert, gpu, legacy disk) come from /run/homelab-motd/data.json,
 written every five minutes by homelab-motd-data.timer. No web calls here. `-IS`
@@ -26,7 +26,7 @@ import time
 
 DATA = os.environ.get("MOTD_DATA", "/run/homelab-motd/data.json")
 BACKUP_LOG = os.environ.get("MOTD_BACKUP_LOG", "/var/log/homelab/backup.log")
-OFFSITE_MARK = os.environ.get("MOTD_OFFSITE_MARK", "/var/log/homelab/.last_successful_offsite")   # healthcheck alerts after 36 h
+RESTIC_MARK = os.environ.get("MOTD_RESTIC_MARK", "/var/log/homelab/backup-markers/.last_successful_restic")   # healthcheck alerts after 36 h
 LOGIN_USER = os.environ.get("MOTD_USER", "admin")       # whose last login is shown
 UPDATES = "/var/lib/update-notifier/updates-available"
 MOUNTS = [("root", "/", "\U000F02CA"), ("store", os.environ.get("STORAGE_DIR", "/mnt/storage"), "\U000F01BC"),
@@ -38,37 +38,36 @@ TZ = "Europe/Stockholm"
 # ANSI as in fastfetch: bold white title, 37 label, 90 grey, 32/33/31 status.
 T, K, D, G, Y, R = "1;37", "37", "90", "32", "33", "31"
 DOTC = (G, Y, R)
-LOGO = [                                                 # sized for a half-screen Terminal (SF Mono 18, ~154x57)
-    "                               ⢀⣀⣀",
-    "                            ⢀⣴⣿⣿⣿⣿⣿⣷⣄",
-    "                           ⢠⣿⣿⣿⣿⣿⣿⣿⣿⣿⣇",
-    "                    ⢀⣀⣀⣀⣀  ⠘⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟",
-    "               ⢀⣤⣶⣾⣿⣿⣿⣿⣿⣿⣇  ⠘⠿⣿⣿⣿⣿⣿⡿⠟",
-    "            ⢀⣤⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄⡀  ⠉⠉⠉⠁",
-    "           ⣠⣿⣿⣿⣿⣿⣿⡿⠟⠛⠋⠉⠉⠉⠙⠛⠻⢿⣷⣶⣤⣤⣤⣴⣄",
-    "   ⢀⣀⣀⡀   ⠸⣿⣿⣿⣿⣿⡿⠋           ⠙⢿⣿⣿⣿⣿⣿⣧",
-    "⢀⣴⣾⣿⣿⣿⣿⣷⣦⡀ ⠈⢿⣿⣿⡏               ⢹⣿⣿⣿⣿⣿⡆",
-    "⣾⣿⣿⣿⣿⣿⣿⣿⣿⣷  ⠈⣿⣿                 ⣿⣿⣿⣿⣿⣷",
-    "⢿⣿⣿⣿⣿⣿⣿⣿⣿⡿  ⢀⣿⣿                 ⣿⣿⣿⣿⣿⡿",
-    "⠈⠻⢿⣿⣿⣿⣿⡿⠟⠁ ⢀⣾⣿⣿⣇               ⣸⣿⣿⣿⣿⣿⠇",
-    "   ⠈⠉⠉⠁   ⢰⣿⣿⣿⣿⣿⣷⣄           ⣠⣾⣿⣿⣿⣿⣿⡟",
-    "           ⠙⣿⣿⣿⣿⣿⣿⣷⣦⣤⣄⣀⣀⣀⣠⣤⣴⣾⡿⠿⠛⠛⠛⠻⠋",
-    "            ⠈⠛⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋⠁  ⣀⣀⣀⡀",
-    "               ⠈⠛⠿⢿⣿⣿⣿⣿⣿⣿⡏  ⢠⣶⣿⣿⣿⣿⣿⣷⣦",
-    "                    ⠈⠉⠉⠉⠉  ⢠⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧",
-    "                           ⠘⣿⣿⣿⣿⣿⣿⣿⣿⣿⡏",
-    "                            ⠈⠻⣿⣿⣿⣿⣿⡿⠋",
-    "                               ⠈⠉⠉",
+LOGO = [                                                 # geometric Circle of Friends
+    '                   ⢀⣤⣤⣤⣤⡀',
+    '           ⢀⣀⣠⣤⣤⡄ ⣰⣿⣿⣿⣿⣿⣿⣆',
+    '        ⣠⣴⣾⣿⣿⣿⣿⣿⡇ ⢿⣿⣿⣿⣿⣿⣿⡿',
+    '      ⣠⣾⣿⣿⣿⣿⣿⡿⠿⠿⠿ ⠈⠻⢿⣿⣿⡿⠟⠁',
+    '     ⠘⠿⣿⣿⣿⡿⠋⠁         ⣀⣠⣤⣾⣦',
+    ' ⣠⣶⣶⣶⣦⣄⠈⠻⠏            ⠹⣿⣿⣿⣿⡇',
+    '⣼⣿⣿⣿⣿⣿⣿⣧               ⣿⣿⣿⣿⣿',
+    '⢻⣿⣿⣿⣿⣿⣿⡟               ⣿⣿⣿⣿⣿',
+    ' ⠙⠿⠿⠿⠟⠋⢀⣴⣆            ⣰⣿⣿⣿⣿⡇',
+    '     ⢠⣶⣿⣿⣿⣷⣄⡀         ⠉⠙⠛⢿⠟',
+    '      ⠙⢿⣿⣿⣿⣿⣿⣷⣶⣶⣶ ⢀⣴⣾⣿⣿⣷⣦⡀',
+    '        ⠙⠻⢿⣿⣿⣿⣿⣿⡇ ⣾⣿⣿⣿⣿⣿⣿⣷',
+    '           ⠈⠉⠙⠛⠛⠃ ⠹⣿⣿⣿⣿⣿⣿⠏',
+    '                   ⠈⠛⠛⠛⠛⠁',
 ]
-LOGO_GRAY = [round(255 - 11 * i / (len(LOGO) - 1)) for i in range(len(LOGO))]
-LOGO_TOP = 5
+# Ubuntu orange, light at the top and deeper at the bottom (xterm-256 209 → 202 → 166).
+LOGO_SHADES = [209] * 3 + [208] * 3 + [202] * 4 + [166] * (len(LOGO) - 10)
+ACCENT = "1;38;5;209"                                    # section titles
+RULE_W = 44                                              # a section title plus its rule spans at least this many columns
+DISK_DETAIL = False                                      # total, free and temperature on the disk rows
+QUIET_ROWS = ("qBittorrent", "IPv6", "AdGuard")          # shown only when they fail; the ▲ alert always appears
+LOGO_TOP = 5                                             # minimum; the symbol is centred on the text
 LOGO_GAP = 6                                             # space between the symbol and the text
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 I = {"ubuntu": "\U000F0548", "cpu": "\U000F0EE0", "gpu": "\U000F08AE", "mem": "\U000F035B", "up": "\U000F051F",
      "lan": "\U000F0A5F", "vpn": "\U000F0582", "lock": "\U000F099D", "qbit": "\U000F1320", "ipv6": "\U000F0A60",
      "dns": "\U000F01D6", "docker": "\U000F0868", "backup": "\U000F006F", "update": "\U000F06B0",
      "reboot": "\U000F110C", "cert": "\U000F0565", "ban": "\U000F099D", "login": "\U000F0342", "disk": "\U000F02CA",
-     "tunnel": "\U000F11F1", "offsite": "\U000F0167"}
+     "tunnel": "\U000F11F1", "restic": "\U000F0167"}
 TEMP_LIMITS = {"root": (70, 80), "store": (50, 58), "media": (50, 58)}   # (warn, crit) °C: NVMe, WD HDDs
 
 
@@ -168,9 +167,9 @@ def collect_live(now):
     except OSError:
         backup_ts = None
     try:
-        offsite_ts = os.path.getmtime(OFFSITE_MARK)
+        restic_ts = os.path.getmtime(RESTIC_MARK)
     except OSError:
-        offsite_ts = None
+        restic_ts = None
     osr = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', read("/etc/os-release"), re.M))
     pkgs = [p for p in read("/run/reboot-required.pkgs").split() if p]
     return {
@@ -178,7 +177,7 @@ def collect_live(now):
         "load": loads, "cpu": int(float(loads[0]) * 100 / (os.cpu_count() or 1)),
         "mem_used": (mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)) * 1024, "mem_total": mem.get("MemTotal", 1) * 1024,
         "disks": disks, "updates": int(u.group(1)) if u else 0, "security": int(s.group(1)) if s else 0,
-        "backup_ts": backup_ts, "offsite_ts": offsite_ts, "reboot": os.path.exists("/run/reboot-required"), "reboot_pkgs": len(pkgs),
+        "backup_ts": backup_ts, "restic_ts": restic_ts, "reboot": os.path.exists("/run/reboot-required"), "reboot_pkgs": len(pkgs),
         "uptime": float(read("/proc/uptime").split()[0] or 0), "ip": local_ip(), "login": last_login(),
     }
 
@@ -238,9 +237,9 @@ def sections(live, data, now):
             t = h.get("temp")
             hlvl = 2 if h.get("passed") is False or (t or 0) >= crit else 1 if (t or 0) >= warn else 0
             htxt = ("SMART failing · " if h.get("passed") is False else "") + (f"{t} °C" if t is not None else "")
-        health_txt = (" · " + c(DOTC[hlvl], htxt) if hlvl else c(D, " · " + htxt)) if htxt else ""
-        storage.append((dk["icon"], dk["label"], f"{pbar(dk['pct'])} {size(dk['used'])} "
-                        + c(D, f"/ {size(dk['total'])} · {size(dk['free'])} free") + health_txt))
+        health_txt = (" · " + c(DOTC[hlvl], htxt) if hlvl else c(D, " · " + htxt) if DISK_DETAIL else "") if htxt else ""
+        detail = " " + c(D, f"/ {size(dk['total'])} · {size(dk['free'])} free") if DISK_DETAIL else ""
+        storage.append((dk["icon"], dk["label"], f"{pbar(dk['pct'])} {size(dk['used'])}" + detail + health_txt))
         if hlvl:
             alert(hlvl, f"{dk['label']}: {htxt}")
         if dk["pct"] > 95:
@@ -261,6 +260,13 @@ def sections(live, data, now):
     else:
         net.append((I["vpn"], "Mullvad", f"{dot(2)} disconnected {c(D, 'Lockdown blocks traffic' if vpn.get('lockdown') else '')}"))
         alert(2, "Mullvad is disconnected")
+    dl = vpn.get("days_left") if vpn else None
+    if dl is not None and dl < 30:          # quiet until the account is within a month of expiring
+        lvl = 2 if dl <= 3 else 1 if dl <= 14 else 0
+        net.append((I["vpn"], "Mullvad account", f"{dot(lvl)} " + ("expired" if dl < 0 else f"{dl} days left")))
+        if lvl:
+            alert(lvl, "Mullvad account expires soon" if dl >= 0 else "Mullvad account has expired",
+                  f"{dl} days" if dl >= 0 else "")
     if vpn:
         locked = vpn.get("lockdown") and leak.get("nft_drop") is not False
         net.append((I["lock"], "Lockdown", f"{dot(0)} on {c(D, 'nft DROP')}" if locked
@@ -270,7 +276,7 @@ def sections(live, data, now):
     qi = leak.get("qbit_iface")
     if qi is not None:
         tun = vpn.get("iface") or "wg0-mullvad"
-        net.append((I["qbit"], "qBittorrent", f"{dot(0)} bound to {tun} {c(D, 'plus Lockdown')}" if qi == tun
+        net.append((I["qbit"], "qBittorrent", f"{dot(0)} bound to {tun}" if qi == tun
                     else f"{dot(2)} not bound {c(D, qi or 'any interface')}"))
         if qi != tun:
             alert(2, "qBittorrent is not bound to the tunnel")
@@ -292,14 +298,16 @@ def sections(live, data, now):
                     else f"{dot(2)} not answering"))
         if not leak["adguard_ok"]:
             alert(2, "AdGuard is not answering")
+    net = [r for r in net if not (r[1] in QUIET_ROWS and r[2].startswith(dot(0)))]
 
     # Services
     svc = []
     if dock:
         bad, stopped = dock.get("bad", []), dock.get("stopped", [])
         lvl = 2 if bad else 1 if stopped else 0
-        extra = (", ".join(bad[:2]) + " unhealthy") if bad else (", ".join(stopped[:2]) + " stopped") if stopped else "0 unhealthy"
-        svc.append((I["docker"], "Docker", f"{dot(lvl)} {dock['running']} of {dock['total']} running {c(D, extra)}"))
+        extra = (", ".join(bad[:2]) + " unhealthy") if bad else (", ".join(stopped[:2]) + " stopped") if stopped else ""
+        svc.append((I["docker"], "Docker", f"{dot(lvl)} {dock['running']} of {dock['total']} running"
+                    + (" " + c(D, extra) if extra else "")))
         for name in bad:
             alert(2, f"{name} is unhealthy", f"docker {dock['running']}/{dock['total']}")
         for name in stopped:
@@ -316,23 +324,22 @@ def sections(live, data, now):
         svc.append((I["backup"], "Backup", f"{dot(blvl)} {when(bt, now)}"))
         if blvl:
             alert(blvl, "backup is old", when(bt, now))
-    ot = live.get("offsite_ts")
+    ot = live.get("restic_ts")
     if ot is None:
-        svc.append((I["offsite"], "Offsite", f"{dot(2)} no marker"))
-        alert(2, "offsite backup has no success marker")
+        svc.append((I["restic"], "Restic", f"{dot(2)} no marker"))
+        alert(2, "restic backup has no success marker")
     else:
         h = (now - ot) / 3600
         olvl = 2 if h > 36 else 1 if h > 26 else 0
-        svc.append((I["offsite"], "Offsite", f"{dot(olvl)} {when(ot, now)} {c(D, 'Google Drive')}"))
+        svc.append((I["restic"], "Restic", f"{dot(olvl)} {when(ot, now)} {c(D, 'second disk')}"))
         if olvl:
-            alert(olvl, "offsite backup is old", when(ot, now))
-    no_reboot = "" if live["reboot"] else " " + c(D, "· no reboot needed")
+            alert(olvl, "restic backup is old", when(ot, now))
     if live["security"]:
-        svc.append((I["update"], "Updates", f"{dot(2)} {live['updates']} {c(D, str(live['security']) + ' security')}{no_reboot}"))
+        svc.append((I["update"], "Updates", f"{dot(2)} {live['updates']} {c(D, str(live['security']) + ' security')}"))
     elif live["updates"]:
-        svc.append((I["update"], "Updates", f"{dot(1)} {live['updates']} pending{no_reboot}"))
+        svc.append((I["update"], "Updates", f"{dot(1)} {live['updates']} pending"))
     else:
-        svc.append((I["update"], "Updates", f"{dot(0)} none{no_reboot}"))
+        svc.append((I["update"], "Updates", f"{dot(0)} none"))
     if live["reboot"]:                                   # own row only when it matters
         svc.append((I["reboot"], "Reboot", f"{dot(1)} required {c(D, str(live['reboot_pkgs']) + ' packages')}"))
         alert(1, "reboot required", f"{live['reboot_pkgs']} packages" if live["reboot_pkgs"] else "")
@@ -349,12 +356,21 @@ def sections(live, data, now):
     return [("System", system), ("Storage", storage), ("Network & privacy", net), ("Services", svc)], alerts
 
 
-def tree(title, rows):
-    out = [c(D, "╭─ ") + c(T, title)]
+ANSI_RE = re.compile(r"\033\[[0-9;]*m")
+
+
+def tree_rows(rows):
+    out = []
     for i, (icon, label, value) in enumerate(rows):
         key = f"{icon}  {label}"
         out.append(c(D, "╰ " if i == len(rows) - 1 else "│ ") + c(K, key) + " " * max(0, KEYW - 2 - len(key)) + " " + value)
     return out
+
+
+def tree(title, rows, width):
+    """A section: the title, a rule out to `width` columns and the rows."""
+    head = c(D, "╭─ ") + c(ACCENT, title) + " " + c(D, "─" * max(4, width - 4 - len(title)))
+    return [head] + tree_rows(rows)
 
 
 def render(live, data, now):
@@ -363,13 +379,16 @@ def render(live, data, now):
     if alerts:
         body += [c(DOTC[lv], "▲ ") + c("1;" + DOTC[lv], txt) + (" " + c(D, x) if x else "")
                  for lv, txt, x in sorted(alerts, key=lambda a: -a[0])] + [""]
+    # Every rule ends in the same column: at least RULE_W, otherwise the widest row.
+    width = max([RULE_W + 4] + [len(ANSI_RE.sub("", r)) for _, rows in secs for r in tree_rows(rows)])
     for n, (title, rows) in enumerate(secs):
-        body += tree(title, rows) + ([""] if n < len(secs) - 1 else [])
+        body += tree(title, rows, width) + ([""] if n < len(secs) - 1 else [])
     lw = max(len(s) for s in LOGO)
+    top = max(LOGO_TOP, (len(body) - len(LOGO)) // 2)
     out = [""]
-    for i in range(max(len(body), len(LOGO) + LOGO_TOP)):
-        li = i - LOGO_TOP
-        logo = c(f"38;5;{LOGO_GRAY[li]}", LOGO[li]) + " " * (lw - len(LOGO[li])) if 0 <= li < len(LOGO) else " " * lw
+    for i in range(max(len(body), len(LOGO) + top)):
+        li = i - top
+        logo = c(f"38;5;{LOGO_SHADES[li]}", LOGO[li]) + " " * (lw - len(LOGO[li])) if 0 <= li < len(LOGO) else " " * lw
         out.append(("   " + logo + " " * LOGO_GAP + (body[i] if i < len(body) else "")).rstrip())
     return "\n".join(out) + "\n"
 
