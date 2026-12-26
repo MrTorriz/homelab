@@ -7,28 +7,40 @@
 #      http(s):, mailto: and pure #anchors are skipped; #fragments are
 #      stripped before the existence test.
 #   2. Every file under docs/img/ must be referenced from some .md file.
+#      social-preview.* is exempt: it is uploaded in the repository settings
+#      as GitHub's link preview, so no page shows it.
 # Exit 1 with a list of failures. Run from the repo root (CI does).
+# Works with both GNU and BSD userland.
 # ─────────────────────────────────────────────────────────────
 set -uo pipefail
 
 fail=0
-referenced=()
+root=$(pwd -P)
+referenced=$'\n'
+
+# absolute <existing path>: resolves .. without GNU realpath
+absolute() {
+  if [[ -d "$1" ]]; then
+    (cd "$1" && pwd -P)
+  else
+    printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd -P)" "$(basename "$1")"
+  fi
+}
 
 while IFS= read -r md; do
   dir=$(dirname "$md")
   # strip fenced blocks, then pull link/img targets one per line
   while IFS= read -r target; do
-    [[ -z "$target" ]] && continue
     case "$target" in
-      http://*|https://*|mailto:*|\#*) continue ;;
+      ''|http://*|https://*|mailto:*|\#*) continue ;;
     esac
     target="${target%%#*}"
-    [[ -z "$target" ]] && continue
     if [[ ! -e "$dir/$target" ]]; then
       echo "BROKEN  $md -> $target"
       fail=1
     else
-      referenced+=("$(realpath --relative-to=. "$dir/$target")")
+      path=$(absolute "$dir/$target")
+      referenced+="${path#"$root"/}"$'\n'
     fi
   done < <(awk '/^```/{f=!f; next} !f' "$md" \
            | grep -oE '\]\([^) ]+\)|<img[^>]+src="[^"]+"' \
@@ -36,11 +48,8 @@ while IFS= read -r md; do
 done < <(git ls-files '*.md')
 
 while IFS= read -r img; do
-  hit=0
-  for r in "${referenced[@]}"; do
-    [[ "$r" == "$img" ]] && { hit=1; break; }
-  done
-  if (( hit == 0 )); then
+  [[ "$img" == docs/img/social-preview.* ]] && continue
+  if [[ "$referenced" != *$'\n'"$img"$'\n'* ]]; then
     echo "ORPHAN  $img (not referenced from any .md)"
     fail=1
   fi
