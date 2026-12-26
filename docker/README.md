@@ -1,8 +1,8 @@
 # Docker Stack
 
 A self-hosted stack covering media, photos, files & sync, DNS, security,
-observability and reverse proxy. `compose.yml` defines **45 services**; the
-live host runs **46 containers** (2026-10-31) — the extra one is a personal
+observability and reverse proxy. `compose.yml` defines **48 services**; the
+live host runs **49 containers** (2026-12-26). The extra one is a personal
 service built from a private image and is not documented here.
 
 ## Quick start
@@ -10,7 +10,7 @@ service built from a private image and is not documented here.
 ```bash
 cp .env.example .env
 $EDITOR .env
-docker network create homelab
+docker compose config -q
 docker compose build cloudflare-egress
 docker compose up -d
 ```
@@ -22,11 +22,12 @@ docker compose up -d
 | **Reverse proxy** | Nginx Proxy Manager | 80/81/443 | TLS termination + LE certs |
 | **Tunnel ingress** | cloudflared | – (no network of its own) | Outbound Cloudflare Tunnel for external access |
 | | cloudflare-egress | – | WARP client whose namespace cloudflared shares; its transport rides inside the host VPN ([details](cloudflare-egress/README.md)) |
-| **Dashboards** | Homepage | 3000 | Service overview |
+| **Dashboards** | Homepage | – (via NPM only) | Service overview |
 | | Glance (default) | 8092 | Personal start page |
 | | Glance (amber) | 8095 | Same start page, alternative theme |
-| **Docker** | Docker Socket Proxy (ro) | 127.0.0.1:2375 | Read-only Docker API on `socket-ro` |
-| | Docker Socket Proxy (rw) | – (internal net) | Write API on `socket-rw`; Portainer only |
+| **Docker** | Docker Socket Proxy (ro) | – (`socket-ro`) | Read-only Docker API |
+| | Docker Socket Proxy (rw) | – (`socket-rw`, internal) | Write API, Portainer only |
+| | containerd-proxy | – (no network) | One containerd call for cAdvisor, nothing else |
 | | Portainer | 9000 | Container management |
 | | Dozzle | 8888 | Live container logs |
 | | Watchtower | – | Nightly monitor-only update check, 02:00 UTC (nicholas-fedor fork) |
@@ -59,22 +60,24 @@ docker compose up -d
 | | Miniflux Postgres | – | DB |
 | **Utilities** | IT-Tools | 8090 | Dev/ops one-liners |
 | | draw.io | 8108 | Diagram editor |
-| **Observability (metrics)** | Prometheus | 9090 | TSDB, 90 d retention |
-| | Grafana | 3001 | Dashboards |
+| **Metrics and logs** | Prometheus | 9090 | Metrics, 90 days |
+| | Loki | – (`logs`, internal) | Logs, 30 days |
+| | Alloy | – | Ships the journal and container output to Loki |
+| | Grafana | 3001 | Dashboards and log search |
 | | node-exporter | – | Host metrics |
 | | nvidia-gpu-exporter | – | GPU watts/temp/utilisation |
 | | cadvisor | – | Per-container metrics |
 
-45 rows above; the 46th container on the live host is a personal service with a
+48 rows above; the 49th container on the live host is a personal service with a
 private image, deliberately left out of this repo.
 
 ## Conventions
 
-- **Hardening:** every container runs `security_opt: [no-new-privileges:true]` and none is `privileged`. The only added capabilities are `SYS_RAWIO` for Scrutiny and `NET_ADMIN` plus `/dev/net/tun` for cloudflare-egress
+- **Hardening:** every container runs `security_opt: [no-new-privileges:true]` and none is `privileged`. Three get one added capability each: `SYS_RAWIO` for Scrutiny, `NET_ADMIN` (and `/dev/net/tun`) for cloudflare-egress and `SETGID` for containerd-proxy
 - **Bind interfaces:** ports bind to `${LAN_IP}` only — never `0.0.0.0`
-- **Memory ceilings:** 20 services carry a `mem_limit` — everything that can grow under load (Immich, Tdarr, Jellyfin, Nextcloud, the *arr apps, Prometheus, cAdvisor and others). They are ceilings, not reservations; a 2 GB swap file with `vm.swappiness=10` absorbs short peaks
-- **Docker socket:** nothing mounts the raw socket except the two proxies. `docker-proxy` (read-only) sits on `socket-ro`; `docker-proxy-rw` (write) sits on the `internal` network `socket-rw` and is reachable only by Portainer
-- **Updates:** nothing updates itself. Watchtower runs monitor-only at 02:00 UTC, ahead of the 04:00–11:00 UTC backup window, and diun reports new images weekly; images are then updated by hand after reading the release notes. 13 services that need extra care (reverse proxy, databases, DNS, tunnel, SMART monitor, Uptime Kuma and Immich) also carry `com.centurylinklabs.watchtower.enable=false`. The one scheduled exception is cloudflared: a host script updates it on the first Sunday of the month behind a backup lock, an image integrity check and a public before/after probe, and rolls back if the probe fails
+- **Memory ceilings:** 23 services carry a `mem_limit` — everything that can grow under load (Immich, Tdarr, Jellyfin, Nextcloud, the *arr apps, Prometheus, cAdvisor and others). They are ceilings, not reservations; a 2 GB swap file with `vm.swappiness=10` absorbs short peaks
+- **Docker socket:** nothing mounts the raw socket except the two proxies. `docker-proxy` (read-only) serves Homepage, Dozzle, diun, Watchtower, cAdvisor and Alloy on `socket-ro`; `docker-proxy-rw` (write) sits on the `internal` network `socket-rw` with Portainer alone. A read-only proxy still answers `docker inspect`, environment variables included, so keep the list of members short
+- **Updates:** a host script updates 28 low-risk services on Sundays and Wednesdays at 03:00 UTC, one at a time, and rolls back when the check fails. Databases, the reverse proxy, DNS, the torrent client, Immich, Nextcloud and the socket proxies are updated by hand. Watchtower (monitor-only) and diun report what is available, and 13 services that need extra care also carry `com.centurylinklabs.watchtower.enable=false`. cloudflared has its own monthly job with a public probe before and after. The reasoning is in [decisions](../docs/decisions.md#updates-automatic-where-a-rollback-is-cheap)
 - **Storage layout:** `${APPDATA_DIR}` for config, `${MEDIA_DIR}` for media, `${STORAGE_DIR}` for everything else
 - **VPN-bound traffic:** the whole host egresses through Mullvad with lockdown on; the torrent client runs in `network_mode: host` and is additionally killswitch-bound to the VPN interface (see `../security/vpn-killswitch.md`)
 - **GPU:** Jellyfin (NVENC), Tdarr (NVENC) and Immich (server NVENC + ML CUDA) share the host's RTX 2060 through the NVIDIA container runtime. Immich uses the `${IMMICH_VERSION}-cuda` ML image for CLIP smart-search and `buffalo_l` face detection
@@ -92,21 +95,15 @@ These settings live in the Immich Postgres DB; export with `immich-cli` or set v
 
 ## Observability stack
 
-Five containers ship a complete Prometheus + Grafana pipeline:
+Eight containers: Prometheus with three exporters for metrics, Alloy and Loki for logs, Grafana on top, and the containerd filter that lets cAdvisor work without the raw socket. Copy the configuration into place before the first start; the steps are in [`../monitoring/`](../monitoring/README.md), and the design is in [observability](../docs/observability.md).
 
-- **Prometheus** (`:9090`) — TSDB, 90 d retention (`PROMETHEUS_RETENTION`), scrapes every 15 s.
-- **Grafana** (`:3001`) — auto-provisioned datasource and the `Homelab Overview` dashboard from `../monitoring/grafana/dashboards/`.
-- **node-exporter** — host CPU, memory, disk, network, uptime via `/proc` + `/sys` bind mounts.
-- **nvidia-gpu-exporter** (`runtime: nvidia`) — GPU watts, temperature, memory and utilisation. Drop both this and the `nvidia-gpu` scrape job if you have no GPU; the dashboard panels degrade gracefully.
-- **cadvisor** — per-container CPU, memory, network and disk I/O, limited to Docker containers (`--docker_only=true`).
-
-The dashboard answers five questions on one screen: host health right now, the last 24 hours of CPU and memory, which containers use the most memory and CPU, temperatures and disk activity, and where space and traffic go — including the physical link against the VPN tunnel. Provisioning configs and the dashboard JSON live in `../monitoring/` — `cp` them into `${APPDATA_DIR}/{prometheus,grafana}/...` before first launch (full instructions in `../monitoring/README.md`). Reload Prometheus without a restart with `curl -X POST http://${LAN_IP}:9090/-/reload`.
-
-Uptime Kuma complements this with HTTP checks of the web services, so a service that is up in Docker but not answering still shows red.
+- **GPU:** without an NVIDIA card, drop `nvidia-gpu-exporter` and its scrape job. The panels show no data instead of breaking.
+- **Journal:** Alloy reads `/var/log/journal` through the host's `systemd-journal` group. Set `JOURNAL_GID` from `getent group systemd-journal`.
+- **Reload Prometheus** without a restart: `curl -X POST http://${LAN_IP}:9090/-/reload`.
 
 ## Related
 
 - [`cloudflare-egress/`](cloudflare-egress/README.md) — tunnel transport inside the VPN
 - `../security/` — UFW, fail2ban, SSH, hardening checklist
-- `../scripts/` — deploy, healthcheck, VPN rotation, ntfy alerters
+- `../scripts/` — healthcheck, updates with rollback, backups, ntfy alerters
 - `../homepage/` — dashboard config that lights this stack up visually

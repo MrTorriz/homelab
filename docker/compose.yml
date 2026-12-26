@@ -3,8 +3,8 @@
 #
 # A self-hosted stack covering media, photos, files & sync,
 # DNS, security, observability and reverse proxy.
-# 45 services here + 1 personal service (private image)
-# = 46 containers on the live host (2026-10-31).
+# 48 services here + 1 personal service (private image)
+# = 49 containers on the live host (2026-12-26).
 # Every container runs with `no-new-privileges` and binds only
 # to the LAN interface (or 127.0.0.1). Services that can grow
 # under load carry a `mem_limit` — a ceiling, not a reservation.
@@ -45,10 +45,12 @@ services:
   # (HOMEPAGE_VAR_* placeholders in services.yaml), never from compose.
   # The proxied hostnames resolve to the bridge gateway so widgets reach
   # NPM on the LAN instead of hairpinning out through the tunnel.
+  # No published port: reached through the reverse proxy only.
   homepage:
     image: ghcr.io/gethomepage/homepage:latest
     container_name: homepage
     restart: always
+    init: true   # Node as PID 1 never reaps the healthcheck's zombies
     security_opt: [no-new-privileges:true]
     mem_limit: 384m
     env_file:
@@ -69,8 +71,6 @@ services:
       - ${APPDATA_DIR}/homepage/icons:/app/public/icons:ro
       - ${MEDIA_DIR}:/mnt/media:ro
       - ${STORAGE_DIR}:/mnt/storage:ro
-    ports:
-      - "${LAN_IP}:3000:3000"
     depends_on: [docker-proxy]
     networks: [default, socket-ro]
 
@@ -111,17 +111,17 @@ services:
   # ── Docker management ────────────────────────────────────
   # Two socket proxies with different blast radius:
   #   docker-proxy    read-only API (POST=0) on `socket-ro`, consumed by
-  #                   homepage, dozzle, watchtower, diun and glances
-  #                   (glances via 127.0.0.1:2375)
+  #                   homepage, dozzle, watchtower, diun, cadvisor and alloy
   #   docker-proxy-rw write API (POST=1) on the internal `socket-rw` net,
-  #                   reachable only by Portainer. No published ports.
+  #                   reachable only by Portainer
+  # Neither publishes a port. A loopback port (127.0.0.1:2375) looks private
+  # but is open to every container with host networking, and `inspect` output
+  # includes environment variables.
   docker-proxy:
     image: tecnativa/docker-socket-proxy:latest
     container_name: docker-proxy
     restart: always
     security_opt: [no-new-privileges:true]
-    ports:
-      - "127.0.0.1:2375:2375"
     environment:
       - CONTAINERS=1
       - IMAGES=1
@@ -187,7 +187,8 @@ services:
   # containrrr/watchtower is archived; the nicholas-fedor fork is maintained.
   # Monitor-only: it checks registries nightly and reports, but never pulls
   # new images or restarts anything, so the read-only proxy is enough.
-  # Image updates are applied by hand after reading the release notes.
+  # Low-risk images are updated by scripts/maintenance/update-stable-services.sh,
+  # the rest by hand after reading the release notes.
   watchtower:
     image: ghcr.io/nicholas-fedor/watchtower:latest
     container_name: watchtower
@@ -200,8 +201,8 @@ services:
       # The host runs cron in UTC while the other containers use ${TZ}.
       # This container is pinned to UTC so the schedule below can be read
       # side by side with `crontab -l` without converting.
-      # 02:00 UTC sits before the backup chain (appdata backup 04:00 UTC,
-      # offsite rclone 04:30 UTC, running 4-7 h).
+      # 02:00 UTC sits before the backup chain (restic 02:45 UTC, appdata
+      # archive 04:00 UTC).
       - WATCHTOWER_SCHEDULE=0 0 2 * * *
       - TZ=UTC
     depends_on: [docker-proxy]
@@ -260,12 +261,15 @@ services:
       - "${LAN_IP}:7359:7359/udp"
     networks: [default]
 
+  # Sonarr and Bazarr get the series folder, not all of ${STORAGE_DIR}: the
+  # same disk holds backups, which a media container must not be able to write.
+  # Was OOM-killed at a 512 MiB ceiling.
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
-    mem_limit: 512m
+    mem_limit: 768m
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -273,7 +277,7 @@ services:
     volumes:
       - ${APPDATA_DIR}/sonarr:/config
       - ${STORAGE_DIR}/data:/data
-      - ${STORAGE_DIR}:/mnt/storage
+      - ${STORAGE_DIR}/series:/mnt/storage/series
       - ${MEDIA_DIR}:/mnt/media
     ports:
       - "${LAN_IP}:8989:8989"
@@ -330,7 +334,7 @@ services:
     volumes:
       - ${APPDATA_DIR}/bazarr:/config
       - ${STORAGE_DIR}/data:/data
-      - ${STORAGE_DIR}:/mnt/storage
+      - ${STORAGE_DIR}/series:/mnt/storage/series
       - ${MEDIA_DIR}:/mnt/media
     ports:
       - "${LAN_IP}:6767:6767"
@@ -608,12 +612,24 @@ services:
       - ${APPDATA_DIR}/nextcloud-db:/var/lib/postgresql/data
     networks: [default]
 
+  # The password goes from the environment into a config file inside the
+  # container. As an argument (--requirepass) it would show up in the host's
+  # process list. The rm matters on restart: the old file is owned by redis,
+  # and fs.protected_regular stops even root from overwriting it in /tmp.
   nextcloud-redis:
     image: redis:7-alpine
     container_name: nextcloud-redis
     restart: always
     security_opt: [no-new-privileges:true]
-    command: redis-server --requirepass ${NEXTCLOUD_REDIS_PASS}
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        umask 077 &&
+        rm -f /tmp/redis-auth.conf &&
+        printf 'requirepass %s\n' "$$REDISCLI_AUTH" > /tmp/redis-auth.conf &&
+        chown redis /tmp/redis-auth.conf &&
+        exec docker-entrypoint.sh redis-server /tmp/redis-auth.conf
     environment:
       - REDISCLI_AUTH=${NEXTCLOUD_REDIS_PASS}
     healthcheck:
@@ -706,6 +722,8 @@ services:
   # capabilities: SYS_PTRACE would allow reading every process's memory and
   # NET_ADMIN would allow rewriting host routing (i.e. bypassing the VPN
   # killswitch). CPU, memory, disk and network all come from /proc.
+  # The web UI has no login, so the process plugins are off (they would show
+  # every command line on the host) and so is the Docker plugin.
   glances:
     image: nicolargo/glances:latest-full
     container_name: glances
@@ -719,9 +737,14 @@ services:
       - ${STORAGE_DIR}:/mnt/storage:ro
       - ${MEDIA_DIR}:/mnt/media:ro
     environment:
-      - GLANCES_OPT=-w --bind ${LAN_IP}
-      - DOCKER_HOST=tcp://127.0.0.1:2375
-    depends_on: [docker-proxy]
+      - GLANCES_OPT=-w --bind ${LAN_IP} --disable-autodiscover --disable-process --disable-plugin processlist,programlist,processcount
+    # The image probes localhost, but Glances binds the LAN address only.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://${LAN_IP}:61208/healthz >/dev/null || exit 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
 
   # Reads SMART data — needs raw disk access (acceptable trade-off).
   # Disks are addressed by /dev/disk/by-id so a reshuffled sdX name can
@@ -749,7 +772,7 @@ services:
   # HTTP checks for the web services. No published port:
   # reached through the reverse proxy only.
   uptime-kuma:
-    image: louislam/uptime-kuma:2@sha256:20abea8c48a163cf0a7a5d5936ab418e4b742d908704e1f58f6c06e56a9c6b67
+    image: louislam/uptime-kuma:2@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e
     container_name: uptime-kuma
     labels:
       - "com.centurylinklabs.watchtower.enable=false"
@@ -768,6 +791,15 @@ services:
     restart: always
     security_opt: [no-new-privileges:true]
     network_mode: host
+    # Requires the app's JSON: nginx answers 200 with a default page even when
+    # the application behind it is missing.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -m 5 http://${LAN_IP}:8765/api/healthcheck | jq -e .message"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+      start_interval: 5s
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -859,10 +891,10 @@ services:
       - "${LAN_IP}:8108:8080"
     networks: [default]
 
-  # ── Observability (Prometheus + Grafana) ─────────────────
-  # Scrapes node-exporter (host metrics), nvidia-gpu-exporter (GPU watts/temp)
-  # and cadvisor (per-container metrics). Host CPU/RAM power (Scaphandre) is
-  # not collected.
+  # ── Observability (metrics and logs) ─────────────────────
+  # Metrics: Prometheus scrapes node-exporter (host), nvidia-gpu-exporter (GPU
+  # watts and temperature) and cadvisor (containers).
+  # Logs: Alloy ships journald and container logs to Loki.
   # Grafana provisioning files live in `${APPDATA_DIR}/grafana/provisioning/`
   # — see `../monitoring/` in the repo for example configs and the dashboard.
   prometheus:
@@ -885,7 +917,7 @@ services:
     networks: [default]
 
   grafana:
-    image: grafana/grafana-oss:latest
+    image: grafana/grafana:latest   # grafana-oss stopped receiving builds
     container_name: grafana
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
@@ -905,8 +937,46 @@ services:
       - ${APPDATA_DIR}/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
       - "${LAN_IP}:3001:3000"
-    depends_on: [prometheus]
-    networks: [default]
+    depends_on: [prometheus, loki]
+    networks: [default, logs]
+
+  # Loki has no authentication of its own, so it lives on the internal `logs`
+  # network and publishes no port. Only Alloy and Grafana can reach it.
+  loki:
+    image: grafana/loki:3.7
+    container_name: loki
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    user: "10001:10001"
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ${APPDATA_DIR}/loki/config:/etc/loki:ro
+      - ${APPDATA_DIR}/loki/data:/loki
+    networks: [logs]
+
+  # Reads container logs through the read-only socket proxy and the journal
+  # through a read-only mount; the group is the host's systemd-journal.
+  alloy:
+    image: grafana/alloy:latest
+    container_name: alloy
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    user: "473:473"
+    group_add: ["${JOURNAL_GID}"]
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+    volumes:
+      - ${APPDATA_DIR}/alloy/config:/etc/alloy:ro
+      - ${APPDATA_DIR}/alloy/data:/var/lib/alloy/data
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    depends_on: [docker-proxy, loki]
+    networks: [logs, socket-ro]
 
   node-exporter:
     image: prom/node-exporter:latest
@@ -925,9 +995,8 @@ services:
     pid: host
     networks: [default]
 
-  # Semver trap: 1.13.1 is newer than 1.3.2.
   nvidia-gpu-exporter:
-    image: utkuozdemir/nvidia_gpu_exporter:1.13.1
+    image: utkuozdemir/nvidia_gpu_exporter:2.2.0
     container_name: nvidia-gpu-exporter
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
@@ -937,23 +1006,73 @@ services:
     networks: [default]
 
   # gcr.io/cadvisor stopped receiving builds after v0.53.0, so its `latest`
-  # tag froze; upstream now publishes on ghcr.io. Docker containers only.
+  # tag froze; upstream now publishes on ghcr.io.
+  # The usual example mounts /, /var/run and /var/lib/docker. That hands over
+  # docker.sock, containerd.sock and the VPN daemon's control socket, and :ro
+  # does not stop a process from connecting to a socket. Here Docker is read
+  # through docker-proxy and containerd through containerd-proxy; the price is
+  # no per-container filesystem metrics.
   cadvisor:
-    image: ghcr.io/google/cadvisor:v0.60.5
+    image: ghcr.io/google/cadvisor:v0.61.1
     container_name: cadvisor
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
-    mem_limit: 1536m
-    command: ["--docker_only=true"]
+    cap_drop: [ALL]
+    mem_limit: 512m
+    # Started before the proxies answer, cAdvisor measures no containers until
+    # its next restart, so it waits for both.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'until [ -S /ro/containerd.sock ] && wget -q -O /dev/null http://docker-proxy:2375/_ping; do sleep 2; done; exec /usr/bin/entrypoint.sh "$$@"'
+      - cadvisor
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --docker=tcp://docker-proxy:2375
+      - --containerd=/ro/containerd.sock
+      - --enable_metrics=app,cpu,cpuLoad,diskIO,memory,network,oom_event,percpu,perf_event,pressure
+    # Healthy only when containers are actually measured.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:8080/metrics | grep -q 'container_last_seen{.*name=\"cadvisor\"'"]
+      interval: 2m
+      timeout: 15s
+      retries: 3
+      start_period: 90s
     volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
       - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
-      - /dev/disk/:/dev/disk:ro
-    devices:
-      - /dev/kmsg
-    networks: [default]
+      - /proc:/rootfs/proc:ro
+      - containerd-ro:/ro:ro
+    depends_on: [docker-proxy, containerd-proxy]
+    networks: [default, socket-ro]
+
+  # Lets cAdvisor make exactly one containerd call, Containers/Get. No network:
+  # it is reached through the socket in the containerd-ro volume.
+  containerd-proxy:
+    image: nginx:stable-alpine
+    container_name: containerd-proxy
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c", "rm -f /ro/containerd.sock; exec nginx -g 'daemon off;'"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETGID]
+    mem_limit: 64m
+    volumes:
+      - ./containerd-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - containerd-ro:/ro
+
+volumes:
+  # Holds only the proxy's socket. tmpfs, so a stale one never survives a reboot.
+  containerd-ro:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,mode=0755
 
 networks:
   default:
@@ -964,12 +1083,12 @@ networks:
   socket-rw:
     name: socket-rw
     internal: true
-  # Read-only socket proxy. The proxy used to sit on the default network,
-  # so any container could ask it for inspect data (including env vars) of
-  # every other container. Now only homepage, dozzle, watchtower and diun
-  # are members.
-  # Not `internal`: glances runs with network_mode: host and reaches the
-  # proxy through the 127.0.0.1:2375 port mapping, which does not work on an
-  # internal network.
+  # Read-only socket proxy. On the default network any container could ask it
+  # for inspect data (including env vars) of every other container. Now only
+  # homepage, dozzle, watchtower, diun, cadvisor and alloy are members.
   socket-ro:
     name: socket-ro
+  # Loki, Alloy and Grafana. Loki has no login, so nothing else joins.
+  logs:
+    name: logs
+    internal: true
