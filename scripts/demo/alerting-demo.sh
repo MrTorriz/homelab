@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # alerting-demo.sh — sanitised demo of the event-driven security layer.
-# Used by docs/img/alerting.gif. Summarises the watchers, fail2ban's sshd jail
-# and the ntfy event feed in the login banner's layout (sections with a grey
+# Used by docs/img/alerting.gif. Shows the watchers, what is only logged and
+# what reaches the phone, in the login banner's layout (sections with a grey
 # stem, Nerd Font icons, one status dot per row). Only prints; never touches
 # a real service. All values are illustrative.
 
@@ -23,25 +23,25 @@ last() { row '╰' "$@"; }
 sleep 0.8
 printf '\n'
 title 'Watchers'
-mid  $'\U000F0342' 'SSH login'    "$(dot ok) active $(c 90 '· ssh-login-notify.sh, a push on every login')"
-mid  $'\U000F000B' 'sudo'         "$(dot ok) active $(c 90 '· sudo-notify.sh, a push on interactive sudo')"
-mid  $'\U000F0437' 'Proxy logs'   "$(dot ok) active $(c 90 '· npm-monitor.service, path scans and 4xx bursts')"
-last $'\U000F0DCA' 'Files'        "$(dot ok) active $(c 90 '· file-watcher.service, keys, sudoers, cron, units')"
+mid  $'\U000F0342' 'SSH login'    "$(dot ok) active $(c 90 '· the operator is logged, anyone else is a push')"
+mid  $'\U000F000B' 'sudo'         "$(dot ok) active $(c 90 '· the operator is logged, anyone else is a push')"
+mid  $'\U000F0DCA' 'Files'        "$(dot ok) active $(c 90 '· SSH keys, sshd, sudoers, cron and units')"
+mid  $'\U000F0868' 'Containers'   "$(dot ok) active $(c 90 '· out of memory, or still down after 25 s')"
+last $'\U000F0437' 'Proxy logs'   "$(dot ok) active $(c 90 '· path scans and bursts of 4xx, 6 pushes an hour at most')"
 printf '\n'
 
-title 'fail2ban · sshd'
-mid  $'\U000F099D' 'Banned now'   "$(dot ok) 0 $(c 90 '· 14 banned in total')"
-mid  $'\U000F0005' 'Failed'       "$(dot ok) 0 now $(c 90 '· 17 in total')"
-last $'\U000F0EAE' 'Watching'     "/var/log/auth.log"
+title 'Logged, no push'
+mid  $'\U000F0342' 'SSH login'    "today 07:12 $(c 90 '· operator, from the admin workstation')"
+mid  $'\U000F000B' 'sudo'         "today 07:14 $(c 90 '· operator, interactive')"
+last $'\U000F0868' 'jellyfin'     "today 09:30 $(c 90 '· exited, back after 6 s')"
 printf '\n'
 
-title 'ntfy · homelab-alerts · last 24 h'
-mid  $'\U000F1A97' 'File watcher' "$(dot bad) yesterday 23:41 $(c 31 'urgent') $(c 90 '· /etc/ssh/sshd_config modified')"
-mid  $'\U000F0342' 'SSH login'    "$(dot ok) today 07:12 $(c 90 'low · login from the admin workstation (LAN)')"
-mid  $'\U000F000B' 'sudo'         "$(dot warn) today 07:14 $(c 33 'high') $(c 90 '· interactive sudo on pts/0')"
-last $'\U000F0437' 'Proxy scan'   "$(dot warn) today 11:03 $(c 33 'high') $(c 90 '· path scan from test-source-a, 41 requests')"
+title 'Pushed to the phone'
+mid  $'\U000F0DCA' 'File watcher' "$(dot bad) yesterday 23:41 $(c 31 'high') $(c 90 '· /etc/ssh/sshd_config modified')"
+mid  $'\U000F0437' 'Proxy scan'   "$(dot warn) today 11:03 $(c 33 'high') $(c 90 '· path scan from test-source-a, 41 requests')"
+last $'\U000F0868' 'tdarr'        "$(dot warn) today 11:20 $(c 33 'high') $(c 90 '· out of memory, restarted by Docker')"
 printf '\n'
 
 sleep 0.5
-printf '  %s detection layer live %s\n' "$(dot ok)" "$(c 90 '· 4 events pushed in 24 h · 0 IPs banned right now')"
-printf '    %s\n' "$(c 90 'every SSH login and sudo is a push; a push you did not cause is the alarm')"
+printf '  %s detection layer live %s\n' "$(dot ok)" "$(c 90 '· 3 logged, 3 pushed in 24 h')"
+printf '    %s\n' "$(c 90 'a push means: do something')"

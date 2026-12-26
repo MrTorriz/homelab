@@ -1,7 +1,7 @@
 # alerting.tape — generates docs/img/alerting.gif
 #
 # Shows the event-driven detection layer in the login banner's layout: the
-# watchers, fail2ban's sshd jail and the ntfy event feed. `alerts` is a shell
+# watchers, what is only logged, and what reaches the phone. `alerts` is a shell
 # function that prints the sanitised output of scripts/demo/alerting-demo.sh;
 # nothing touches a real service.
 #

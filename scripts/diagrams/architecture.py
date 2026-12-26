@@ -42,14 +42,14 @@ W = 1262
 text(60, 50, "HOMELAB", 22, TEXT, 700, "start", ls=2)
 text(196, 50, "/", 22, "#444", 300, "start")
 text(214, 50, "ARCHITECTURE", 22, MUTED, 300, "start", ls=2)
-text(60, 74, "UBUNTU 26.04 · BARE METAL · 46 CONTAINERS · 2026-11 · INGRESS: OUTBOUND TUNNEL", 11, LABEL, anchor="start", ls=1)
+text(60, 74, "UBUNTU 26.04 · BARE METAL · 49 CONTAINERS · 2026-12 · INGRESS: OUTBOUND TUNNEL", 11, LABEL, anchor="start", ls=1)
 
 # ---------- internet
 IY, IH, IW = 120, 50, 180
 ix = [X0 + i * (IW + (X1 - X0 - 4 * IW) / 3) for i in range(4)]
 text(42, IY + IH / 2, "INTERNET", 11, LABEL, anchor="middle", ls=3, rotate=True)
 line(80, IY - 14, 80, IY + IH + 14)
-for x, (n, s) in zip(ix, [("Web client", "browser · HTTPS"), ("Cloudflare edge", "Access · Google OAuth"),
+for x, (n, s) in zip(ix, [("Web client", "browser · HTTPS"), ("Cloudflare edge", "Access · login with 2FA"),
                           ("iPhone", "ntfy app · push"), ("Mullvad exit", "wireguard endpoint")]):
     box(x, IY, IW, IH)
     text(x + IW / 2, IY + 21, n, 12)
@@ -65,16 +65,17 @@ EY0, EY1 = RY + 14, RY + 14 + 172
 out.append(f'<rect x="80" y="{EY0}" width="{X1 + 26 - 80}" height="{EY1 - EY0}" fill="url(#edgeBand)"/>')
 text(42, (EY0 + EY1) / 2, "EDGE", 14, ACC, 700, ls=4, rotate=True)
 text(60, (EY0 + EY1) / 2, "PERIMETER", 9, ACC_DIM, ls=2, rotate=True)
-EW, EH = 260, 110
-ex = [X0, X0 + EW + (X1 - X0 - 3 * EW) / 2, X1 - EW]
+EW, EH = 212, 110
+ex = [X0 + i * (EW + (X1 - X0 - 4 * EW) / 3) for i in range(4)]
 EY = EY0 + 31
 for x, (head, main, sub, extra) in zip(ex, [
-        ("CLOUDFLARE TUNNEL", "cloudflared", "outbound only · OAuth gate", "via WARP sidecar · inside VPN"),
-        ("NGINX PROXY MGR", "npm", "TLS termination · LE wildcards", ":80 :443 :81"),
-        ("UFW · FAIL2BAN", "kernel + log defence", "default-deny · brute-force ban", "ssh :2222 · key-only")]):
+        ("CLOUDFLARE TUNNEL", "cloudflared", "outbound only · login first", "via WARP sidecar · inside VPN"),
+        ("REVERSE PROXY", "Nginx Proxy Manager", "TLS · one wildcard certificate", "every web service"),
+        ("GATEWAY", "UniFi", "IPS blocking · DNS enforced", "guest VLAN · 0 port forwards"),
+        ("HOST FIREWALL", "UFW · fail2ban", "deny by default", "SSH with keys only")]):
     box(x, EY, EW, EH, rx=10, stroke=ACC, width=1.2)
     out[-2] = out[-2].replace('stroke-width="1.2"', 'stroke-width="1.2" stroke-opacity="0.55"')
-    text(x + EW / 2, EY + 23, head, 12.5, ACC, 600, ls=2)
+    text(x + EW / 2, EY + 23, head, 11.5, ACC, 600, ls=2)
     line(x + 14, EY + 31, x + EW - 14, EY + 31, ACC, 0.6)
     out[-1] = out[-1].replace("/>", ' stroke-opacity="0.35"/>')
     text(x + EW / 2, EY + 55, main, 13)
@@ -93,7 +94,7 @@ OW = 210
 ax = [AX + i * (AW + AG) for i in range(4)]
 HOST_MID = (rows[0] + rows[-1] + RH) / 2
 text(42, HOST_MID, "HOST", 14, ACC, 700, ls=4, rotate=True)
-text(60, HOST_MID, "DOCKER · 46 CONTAINERS", 9, ACC_DIM, ls=2, rotate=True)
+text(60, HOST_MID, "DOCKER · 49 CONTAINERS", 9, ACC_DIM, ls=2, rotate=True)
 
 
 def header(x, w, title, note):
@@ -104,12 +105,12 @@ def header(x, w, title, note):
 
 header(DX, DW, "DETECTION", "7 sources")
 header(AX, ax[3] + AW - AX, "APPLICATIONS", "apps + sidecars")
-header(OX, OW, "OBSERVABILITY", "3 layers")
+header(OX, OW, "OBSERVABILITY", "4 layers")
 
 for y, (n, s) in zip(rows, [("fail2ban", "sshd jail · ntfy action"), ("file-watcher", "inotify · sshd, sudoers"),
-                            ("docker-events", "start · die · oom"), ("npm-monitor", "scans · sqlmap · 401"),
-                            ("PAM hooks", "ssh login · sudo"), ("socket-proxy", "read-only docker API"),
-                            ("ntfy shim", "19 callers · bearer")]):
+                            ("docker-watcher", "die · oom"), ("npm-monitor", "scans · 4xx bursts"),
+                            ("PAM hooks", "ssh login · sudo"), ("image-freshness", "pending · stale images"),
+                            ("ntfy", "23 alerters · one push rule")]):
     box(DX, y, DW, RH)
     text(DX + DW / 2, y + 15, n, 11)
     text(DX + DW / 2, y + 27, s, 8.5, LABEL)
@@ -128,10 +129,10 @@ for r, names in enumerate(APPS):
             box(x, y, AW, RH)
             text(x + AW / 2, y + 21, n, 11)
 
-for y, (n, s) in zip(rows, [("Prometheus", "90 d retention · 15 s scrape"), ("Grafana", "GPU power · host trends"),
-                            ("docker-proxy ×2", "socket proxy · ro + rw"), ("nvidia-gpu-exporter", "GPU watts · temp · VRAM"),
-                            ("node + cAdvisor", "host + per-container"), ("Glances · Scrutiny", "live stats · SMART"),
-                            ("healthcheck.sh", "cron 15 m · safety net")]):
+for y, (n, s) in zip(rows, [("Grafana", "metrics and logs in one place"), ("Prometheus", "metrics · 90 days"),
+                            ("Loki + Alloy", "logs · 30 days · internal network"), ("Exporters", "node · cAdvisor · GPU"),
+                            ("Socket proxies", "Docker ro · Docker rw · containerd"), ("Glances · Scrutiny", "live stats · SMART"),
+                            ("healthcheck.sh", "76 checks every 15 min")]):
     box(OX, y, OW, RH)
     text(OX + OW / 2, y + 15, n, 11)
     text(OX + OW / 2, y + 27, s, 8.5, LABEL)
@@ -145,9 +146,9 @@ SY, SH = SEP + 22, 76
 SW = (X1 - X0 - 2 * 40) / 3
 text(42, SY + SH / 2, "STORAGE", 11, LABEL, ls=3, rotate=True)
 line(80, SY - 8, 80, SY + SH + 8)
-for i, (n, a, b) in enumerate([("NVMe 512 GB", "system · ${APPDATA_DIR}", "postgres · redis · configs"),
-                               ("HDD 4 TB", "${MEDIA_DIR}", "jellyfin library · downloads"),
-                               ("HDD 4 TB", "${STORAGE_DIR}", "nextcloud · backups · immich")]):
+for i, (n, a, b) in enumerate([("NVMe 512 GB", "system · ${APPDATA_DIR}", "databases · configuration"),
+                               ("HDD 4 TB", "${MEDIA_DIR}", "media library · restic snapshots"),
+                               ("HDD 4 TB", "${STORAGE_DIR}", "photos · files · local archives")]):
     x = X0 + i * (SW + 40)
     box(x, SY, SW, SH, rx=10)
     text(x + SW / 2, SY + 27, n, 12, TEXT, 600)
