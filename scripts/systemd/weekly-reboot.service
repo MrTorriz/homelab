@@ -1,0 +1,7 @@
+[Unit]
+Description=Reboot when a kernel or package needs it, after pre-checks
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homelab/scripts/maintenance/weekly-reboot.sh
+TimeoutStartSec=5min

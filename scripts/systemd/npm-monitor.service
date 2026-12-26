@@ -5,6 +5,8 @@ After=docker.service network.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 /opt/homelab/scripts/monitoring/npm-monitor.py
+# Log only by default. Set to 1 when the log shows the thresholds fit your traffic.
+Environment=NPM_MONITOR_PUSH=0
 Restart=on-failure
 RestartSec=10
 User=root

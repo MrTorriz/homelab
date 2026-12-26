@@ -1,0 +1,11 @@
+[Unit]
+Description=Conditional reboot, Sundays 05:30 UTC (after the 04:00 archive)
+
+[Timer]
+OnCalendar=Sun *-*-* 05:30:00 UTC
+AccuracySec=1min
+# Never catch up at boot: a missed run waits for next Sunday.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

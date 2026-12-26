@@ -8,9 +8,10 @@ paths to your layout if you keep them elsewhere (e.g. `$HOME/scripts/`).
 
 | Unit | Purpose | Companion script |
 |---|---|---|
-| `docker-watcher.service` | Streams `docker events`; pushes ntfy on `die`/`oom` | `monitoring/docker-watcher.sh` |
-| `npm-monitor.service` | Tails NPM access logs for path scans, 401/403/404 spam, suspect UAs | `monitoring/npm-monitor.py` |
-| `file-watcher.service` | Watches critical host files and pushes ntfy on changes | `security/file-watcher.sh` |
+| `docker-watcher.service` | Streams `docker events`; pushes ntfy on `oom`, or when a container is still down 25 s after `die` | `monitoring/docker-watcher.sh` |
+| `npm-monitor.service` | Tails NPM access logs for path scans, 401/403/404 spam and suspect user agents; log only until `NPM_MONITOR_PUSH=1` | `monitoring/npm-monitor.py` |
+| `file-watcher.service` | Watches accounts, keys, sudoers, cron and units; pushes ntfy on changes | `security/file-watcher.sh` |
+| `weekly-reboot.service` + `.timer` | Sunday 05:30 UTC: reboots only when a kernel or package needs it and every pre-check passes | `maintenance/weekly-reboot.sh` |
 | `homelab-motd-data.service` + `.timer` | Refreshes the SSH login banner's data every five minutes (oneshot, root) | `motd/homelab-motd-data`, installed as `/usr/local/sbin/homelab-motd-data` |
 
 Only installable units with a published companion script are kept here. The
@@ -54,5 +55,6 @@ sudo systemctl daemon-reload
 
 ## Hardening notes
 
-All units set `NoNewPrivileges=true` and `PrivateTmp=true`. Where possible they
-also use `ProtectHome=read-only` / `ProtectSystem=strict`.
+The watcher units set `NoNewPrivileges=true` and `PrivateTmp=true`, and
+`file-watcher.service` also sets `ProtectHome=read-only`. The two root oneshots
+(banner data and reboot) need wider access and are kept short instead.

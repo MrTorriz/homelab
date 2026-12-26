@@ -7,6 +7,8 @@ Type=simple
 # Adjust the path to match where this repo's scripts/ are installed.
 # Common deploy targets: /opt/homelab/scripts/security/file-watcher.sh
 ExecStart=/opt/homelab/scripts/security/file-watcher.sh
+# Whose authorized_keys to watch besides root's.
+Environment=OPERATOR_HOME=/home/operator
 Restart=on-failure
 RestartSec=10
 User=root

@@ -7,7 +7,7 @@
 #
 # ─── USER CRON ───────────────────────────────────────────────────────────────
 
-# Health check — verify containers, VPN, DNS, disk every 15 min
+# Health check — containers, VPN, watchers, hostnames, disks, backup age every 15 min
 */15 * * * *    $HOME/scripts/healthcheck.sh
 
 # Restart-loop detector — alert on containers that flap (deduplicated, 30 min cooldown)
@@ -31,13 +31,16 @@
 # Kill-switch proof — host and torrent client both exit via Mullvad
 */30 * * * *    $HOME/scripts/vpn-killswitch-check.sh
 
-# Daily — log hygiene at 02:00 (journal, rclone)
+# Daily — cap the systemd journal at 02:00
 0 2 * * *       $HOME/scripts/maintenance/syslog-cleaner.sh
 
-# Weekly — Sunday 00:00 virus + rootkit scan
-0 0 * * 0       $HOME/scripts/security/virus-scan.sh
+# Twice a week — Sunday and Wednesday 03:00: update low-risk containers, roll back on failure
+0 3 * * 0,3     $HOME/scripts/maintenance/update-stable-services.sh
 
-# Weekly — Sunday 05:00 docker prune (images, networks, dangling volumes)
+# Daily — 07:20: images that are pending, stale or whose registry does not answer
+20 7 * * *      /usr/bin/python3 $HOME/scripts/monitoring/image-freshness.py --apply
+
+# Weekly — Sunday 05:00 remove unused images, networks and build cache (never containers or volumes)
 0 5 * * 0       $HOME/scripts/maintenance/docker-cleanup.sh
 
 # Weekly — Sunday 08:00 health snapshot via ntfy
@@ -46,7 +49,7 @@
 # Weekly — Sunday 09:00 security digest (fail2ban, lynis, ufw, virus)
 0 9 * * 0       $HOME/scripts/security/security-digest.sh
 
-# Weekly — Monday 07:00 verify backups (archive + dump integrity, off-site freshness, gaps)
+# Weekly — Monday 07:00 verify backups (archive + dump integrity, restic freshness, gaps)
 0 7 * * 1       $HOME/scripts/backup/backup-verify.sh
 
 # Weekly — Monday 08:00 SSL cert expiry check via NPM API
@@ -60,31 +63,40 @@
 # Root's $HOME is /root, so point the jobs at the operator's paths first:
 #   APPDATA_DIR=/home/operator/docker/appdata
 #   LOG_DIR=/home/operator/logs
-#   RCLONE_CONFIG=/home/operator/.config/rclone/rclone.conf
-# The three backup jobs share one lock and never overlap.
+#   OPERATOR_HOME=/home/operator
+#
+# Nightly restic snapshot at 02:45 — encrypted, to the second data disk; on Sundays
+# also the system disk, prune and a partial re-read
+# 45 2 * * *      /opt/homelab/scripts/backup/restic-backup.sh
 #
 # Nightly appdata archive at 04:00 — database dumps first, published only when all succeed
 # 0 4 * * *       /opt/homelab/scripts/backup/backup-appdata.sh
 #
-# Nightly encrypted off-site sync at 04:30 (rclone crypt remote, requires VPN up)
-# 30 4 * * *      /opt/homelab/scripts/backup/offsite-backup.sh
+# Weekly virus and rootkit scan — Sunday 00:00
+# 0 0 * * 0       /opt/homelab/scripts/security/virus-scan.sh
 #
-# Weekly encrypted system archive — Sunday 12:00 (root, /boot, EFI, package list)
-# 0 12 * * 0      /opt/homelab/scripts/backup/systemfiles-offsite.sh
+# Monthly restore test — first Monday 09:00 (dumps and config read back from restic)
+# 0 9 * * 1       test "$(date +\%d)" -le 7 && /opt/homelab/scripts/backup/restic-backup.sh --restore-test
 #
 # ─── SYSTEMD (NOT CRON) ──────────────────────────────────────────────────────
 # Long-running daemons — installed as systemd units, not cron entries.
 # Unit files live in scripts/systemd/. See that README for install steps.
 #
 #   docker-watcher.service       monitoring/docker-watcher.sh
-#       streams `docker events` and pushes ntfy on die/oom
+#       streams `docker events` and pushes ntfy on oom, or when a container that
+#       died is still down after 25 s
 #
 #   npm-monitor.service          monitoring/npm-monitor.py
 #       tails NPM access logs for path scans, 401/403/404 spam, suspect UAs
+#       (log only until NPM_MONITOR_PUSH=1)
 #
 #   file-watcher.service         security/file-watcher.sh
 #       inotify on authorized_keys, sudoers, cron, systemd units →
 #       ntfy on modify/create/delete/move (ATTRIB filtered out)
+#
+#   weekly-reboot.timer          maintenance/weekly-reboot.sh
+#       Sundays 05:30 UTC: reboots only if a kernel or package needs it and
+#       backups, VPN, disks and drivers are all in order
 #
 # ─── PAM HOOKS (NOT CRON) ────────────────────────────────────────────────────
 # Triggered by pam_exec.so on session open — wire into /etc/pam.d/:
