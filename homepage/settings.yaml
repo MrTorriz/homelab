@@ -1,8 +1,8 @@
-# Homepage settings — mirrors the live dashboard (2026-10-31).
+# Homepage settings — mirrors the live dashboard (2026-12-26).
 # https://gethomepage.dev/configs/settings/
 #
 # Three main columns (Network · System · Media), then two full-width row
-# groups: Media Management (3 columns) and Shortcuts (5 columns, 5 × 2).
+# groups: Media Management (3 columns) and Shortcuts (6 × 2 or 4 × 3, see custom.css).
 # The look itself (near-black background, graphite cards, typography)
 # comes from custom.css.
 

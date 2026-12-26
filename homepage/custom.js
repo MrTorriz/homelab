@@ -1,5 +1,5 @@
 /*
- * Homepage custom.js — the live dashboard's script (2026-10-31), served
+ * Homepage custom.js — the live dashboard's script (2026-12-26), served
  * from /app/public/custom.js. Display-only: it never calls anything
  * outside Homepage's own API and never changes widget data.
  *
@@ -9,6 +9,7 @@
  *   4. Navigation  — mobile shortcuts, Ctrl/Cmd+K, accessible labels,
  *                    capacity/CPU-temperature context, metric wording
  *   5. Weather     — retries a failed weather widget once a minute
+ *   6. Attention   — marks error counts that are not zero
  */
 
 /* 1. Logo: replace the greeting text "Mserver" with an inline SVG glyph. */
@@ -25,7 +26,7 @@ const BRAND_LOGO_SVG = `
     </style>
   </defs>
   <!-- terminal prompt: ~ + chevron -->
-  <text x="2" y="47" font-family="JetBrains Mono, monospace" font-weight="700"
+  <text x="2" y="47" font-family="Ubuntu Sans Mono, monospace" font-weight="700"
         font-size="26" fill="currentColor" opacity="0.7">~</text>
   <path d="M 28 28 L 40 38 L 28 48"
         stroke="currentColor" stroke-width="4.5" fill="none"
@@ -365,4 +366,23 @@ updateProgressBars();
         window.dispatchEvent(new Event('focus'));
     }
     setInterval(retryWeather, 15000);
+})();
+
+/* 6. Attention: marks value blocks for errors, missing and stopped items that
+   are not zero with data-homepage-attention, so the stylesheet can colour them.
+   React's text nodes are left alone. */
+(() => {
+    const attentionLabel = /(error|fail|missing|stopped)/i;
+    function markAttention() {
+        document.querySelectorAll('#layout-groups .service-card > .service-container > .service-block').forEach(block => {
+            const [value, label] = block.children;
+            if (!value || !label) return;
+            const count = Number.parseFloat(value.textContent.replace(/[^0-9.]/g, ''));
+            const flag = attentionLabel.test(label.textContent) && count > 0 ? 'true' : 'false';
+            if (block.dataset.homepageAttention !== flag) block.dataset.homepageAttention = flag;
+        });
+    }
+    new MutationObserver(rafDebounce(markAttention))
+        .observe(document.body, { childList: true, subtree: true, characterData: true });
+    markAttention();
 })();
