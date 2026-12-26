@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # ─────────────────────────────────────────────────────────────
 # dumps.lib.sh — consistent database dumps, shared by backup-appdata.sh
-# and offsite-backup.sh. Sourced, never run directly.
+# and restic-backup.sh. Sourced, never run directly.
 #
 # A copy of a running database directory is not a backup. Every database
 # is dumped through its own tool into a private staging directory; the

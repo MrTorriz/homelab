@@ -7,12 +7,13 @@
 #      tar headers), and every database dump in its MANIFEST is complete
 #      (verify-backup-archive.py). A timeout is reported as INCOMPLETE,
 #      never as passed.
-#   2. Off-site freshness: .last_successful_offsite must be recent. The
-#      marker is only touched after a run with zero errors.
-#   3. Newest rclone log: ERROR lines, minus known transient noise
-#      (rate limits, retries, files that vanish while being read).
-#   4. Gap detection: a missing rclone log for any of the last GAP_DAYS days.
+#   2. Restic freshness: .last_successful_restic must be recent. The marker
+#      is only touched after a run with zero errors.
+#   3. Newest restic log: ERROR lines.
+#   4. Gap detection: a missing restic log for any of the last GAP_DAYS days.
 #
+# Restoring from the restic repository is tested separately, once a month
+# (restic-backup.sh --restore-test).
 # Pushes only when something is wrong or incomplete; a clean run stays quiet.
 # Exit 0 = OK, 1 = errors, 2 = verification incomplete.
 # ─────────────────────────────────────────────────────────────
@@ -22,9 +23,10 @@ single_instance
 
 BACKUP_DIR="${BACKUP_DIR:-${STORAGE_DIR:-/mnt/storage}/backups}"
 LOG_DIR="${LOG_DIR:-$HOME/logs}"
-RCLONE_LOG_DIR="${RCLONE_LOG_DIR:-$LOG_DIR/rclone}"
-GAP_DAYS="${GAP_DAYS:-14}"
-OFFSITE_MAX_AGE_H="${OFFSITE_MAX_AGE_H:-26}"
+RESTIC_LOG_DIR="${RESTIC_LOG_DIR:-$LOG_DIR/restic}"
+MARKER_DIR="${MARKER_DIR:-$LOG_DIR/backup-markers}"
+GAP_DAYS="${GAP_DAYS:-7}"
+RESTIC_MAX_AGE_H="${RESTIC_MAX_AGE_H:-36}"   # same limit as healthcheck.sh
 CHECK_TIMEOUT="${CHECK_TIMEOUT:-300}"
 LOG_FILE="$LOG_DIR/backup_verify.log"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M')
@@ -46,8 +48,9 @@ mkdir -p "$LOG_DIR"
     echo "[$TIMESTAMP] Testing archive: $(basename "$NEWEST") ($SIZE)..."
     timeout "$CHECK_TIMEOUT" gunzip -t "$NEWEST" 2>/dev/null; GZ_RC=$?
     TAR_ERR_FILE=$(mktemp)
-    ENTRIES=$(timeout "$CHECK_TIMEOUT" tar -tzf "$NEWEST" 2>"$TAR_ERR_FILE" | wc -l)
-    TAR_RC=${PIPESTATUS[0]}
+    # tar's own exit code: PIPESTATUS inside $( ) would not reach this shell.
+    ENTRIES=$(set -o pipefail; timeout "$CHECK_TIMEOUT" tar -tzf "$NEWEST" 2>"$TAR_ERR_FILE" | wc -l)
+    TAR_RC=$?
     TAR_ERR=$(tail -3 "$TAR_ERR_FILE"); rm -f "$TAR_ERR_FILE"
 
     DUMP_RC=2
@@ -68,54 +71,48 @@ mkdir -p "$LOG_DIR"
     fi
   fi
 
-  # 2. Off-site freshness
-  MARKER="$RCLONE_LOG_DIR/.last_successful_offsite"
+  # 2. Restic freshness
+  MARKER="$MARKER_DIR/.last_successful_restic"
   if [[ -f "$MARKER" ]]; then
     AGE_H=$(( ($(date +%s) - $(stat -c %Y "$MARKER")) / 3600 ))
-    if (( AGE_H > OFFSITE_MAX_AGE_H )); then
-      ERRORS+=("Last successful off-site backup is ${AGE_H}h old (expected <${OFFSITE_MAX_AGE_H}h)")
-      echo "[$TIMESTAMP] ERR Off-site marker: ${AGE_H}h old"
+    if (( AGE_H > RESTIC_MAX_AGE_H )); then
+      ERRORS+=("Last successful restic backup is ${AGE_H}h old (expected <${RESTIC_MAX_AGE_H}h)")
+      echo "[$TIMESTAMP] ERR Restic marker: ${AGE_H}h old"
     else
-      echo "[$TIMESTAMP] OK  Off-site marker: ${AGE_H}h ago"
-      INFO+=("Off-site backup: ${AGE_H}h ago")
+      echo "[$TIMESTAMP] OK  Restic marker: ${AGE_H}h ago"
+      INFO+=("Restic backup: ${AGE_H}h ago")
     fi
   else
-    ERRORS+=("No .last_successful_offsite marker: the off-site job has never succeeded")
-    echo "[$TIMESTAMP] ERR Missing .last_successful_offsite"
+    ERRORS+=("No .last_successful_restic marker: the restic job has never succeeded")
+    echo "[$TIMESTAMP] ERR Missing .last_successful_restic"
   fi
 
-  # 3. Newest rclone log
-  LATEST_LOG=$(find "$RCLONE_LOG_DIR" -maxdepth 1 -name 'rclone_offsite_*.log' \
+  # 3. Newest restic log
+  LATEST_LOG=$(find "$RESTIC_LOG_DIR" -maxdepth 1 -name 'restic_*.log' \
     -printf '%T@\t%p\n' 2>/dev/null | sort -n | tail -1 | cut -f2)
   if [[ -n "$LATEST_LOG" ]]; then
-    # Transient noise that does not mean the backup failed; the marker above
-    # is the source of truth for success. Without this filter the check cried
-    # wolf most weeks, and a real incident drowned in it.
-    ERR_COUNT=$(grep "ERROR" "$LATEST_LOG" 2>/dev/null \
-      | grep -vE "Quota exceeded|Attempt [0-9]+/[0-9]+ (failed|succeeded)|no such file or directory|Failed to copy: failed to open source object" \
-      | wc -l | tr -dc '0-9')
-    ERR_COUNT=${ERR_COUNT:-0}
-    if (( ERR_COUNT > 0 )); then
-      ERRORS+=("rclone log $(basename "$LATEST_LOG"): $ERR_COUNT ERROR lines")
-      echo "[$TIMESTAMP] ERR rclone log has $ERR_COUNT errors: $(basename "$LATEST_LOG")"
+    ERR_COUNT=$(grep -c "ERROR:" "$LATEST_LOG" 2>/dev/null)
+    if (( ${ERR_COUNT:-0} > 0 )); then
+      ERRORS+=("Restic log $(basename "$LATEST_LOG"): $ERR_COUNT ERROR lines")
+      echo "[$TIMESTAMP] ERR Restic log has $ERR_COUNT errors: $(basename "$LATEST_LOG")"
     else
-      echo "[$TIMESTAMP] OK  rclone log clean: $(basename "$LATEST_LOG")"
+      echo "[$TIMESTAMP] OK  Restic log clean: $(basename "$LATEST_LOG")"
     fi
   else
-    ERRORS+=("No rclone logs found")
+    ERRORS+=("No restic logs found")
   fi
 
   # 4. Gap detection
   MISSING=()
   for i in $(seq 1 "$GAP_DAYS"); do
     DAY=$(date -d "-${i} days" +%Y%m%d)
-    [[ -f "$RCLONE_LOG_DIR/rclone_offsite_${DAY}.log" ]] || MISSING+=("$DAY")
+    [[ -f "$RESTIC_LOG_DIR/restic_${DAY}.log" ]] || MISSING+=("$DAY")
   done
   if (( ${#MISSING[@]} > 0 )); then
-    ERRORS+=("Missing off-site runs in the last $GAP_DAYS days: ${MISSING[*]}")
-    echo "[$TIMESTAMP] WARN Gap in rclone logs: ${MISSING[*]}"
+    ERRORS+=("Missing restic runs in the last $GAP_DAYS days: ${MISSING[*]}")
+    echo "[$TIMESTAMP] WARN Gap in restic logs: ${MISSING[*]}"
   else
-    echo "[$TIMESTAMP] OK  No gaps in rclone logs ($GAP_DAYS days)"
+    echo "[$TIMESTAMP] OK  No gaps in restic logs ($GAP_DAYS days)"
   fi
 
   echo "[$TIMESTAMP] Done: ${#ERRORS[@]} errors, ${#INCOMPLETE[@]} incomplete, ${#INFO[@]} passed"
