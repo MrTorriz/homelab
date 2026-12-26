@@ -13,8 +13,8 @@
 #      retry; an archive from a run that still exits non-zero is discarded.
 #   4. Never overwrite today's archive, then apply retention.
 #
-# Shares the "backup_pipeline" lock with offsite-backup.sh: both use the
-# dump directory, so they never run at the same time.
+# Holds the "backup_pipeline" lock, which the container updates and the weekly
+# reboot also take: nothing replaces a container or reboots mid-backup.
 # Run as root from cron. Requires: docker, sqlite3, tar (pigz optional).
 # ─────────────────────────────────────────────────────────────
 set -uo pipefail
@@ -42,6 +42,8 @@ command -v pigz >/dev/null 2>&1 && COMPRESS="pigz -p 4"
 ARCHIVE_EXCLUDES=(
   '*.db-shm'
   appdata/prometheus/data
+  appdata/loki/data
+  appdata/alloy/data
   appdata/immich/postgres
   appdata/nextcloud-db
   appdata/miniflux-db
