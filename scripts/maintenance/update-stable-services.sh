@@ -11,7 +11,9 @@
 #      recreate that one container.
 #   3. Healthy = running, healthcheck green if there is one, and no restart
 #      for 30 s. Otherwise the old image goes back under its original tag.
-#   4. One push: what was updated, or what failed.
+#   4. Failed pulls get one more try at the end: registries are at their
+#      busiest on the hour, when everybody's cron jobs start.
+#   5. One push: what was updated, or what failed.
 #
 # Updated by hand instead, after reading the release notes: the reverse proxy,
 # DNS, the torrent client, databases and the apps that migrate them, the
@@ -47,6 +49,8 @@ mkdir -p "$LOG_DIR"
 
 UPDATED=()
 FAILED=()
+RETRY=()          # services whose first pull failed
+FINAL_PASS=false
 WHY=""
 
 compose() { docker compose --project-directory "$COMPOSE_DIR" "$@"; }
@@ -91,11 +95,16 @@ recreate_with() {  # service image-id: recreate and confirm it runs that image
 }
 
 update_one() {
-  local svc=$1 ref before after
+  local svc=$1 ref before after out
   ref=$(docker inspect --format '{{.Config.Image}}' "$svc" 2>/dev/null) || { FAILED+=("$svc (not running)"); return; }
   before=$(docker inspect --format '{{.Image}}' "$svc")
-  timeout 900 docker compose --project-directory "$COMPOSE_DIR" pull --quiet "$svc" >/dev/null 2>&1 \
-    || { FAILED+=("$svc (pull)"); return; }
+  if ! out=$(timeout 900 docker compose --project-directory "$COMPOSE_DIR" pull --quiet "$svc" 2>&1); then
+    # Log the reason, but not URL query strings: they can carry signed tokens.
+    out=$(tail -n 1 <<<"$out" | sed -E 's/\?[^" ]+/?.../g')
+    echo "$svc: pull failed: ${out:0:300}"
+    if $FINAL_PASS; then FAILED+=("$svc (pull)"); else RETRY+=("$svc"); fi
+    return
+  fi
   after=$(docker image inspect --format '{{.Id}}' "$ref") || { FAILED+=("$svc (inspect)"); return; }
   [[ "$before" == "$after" ]] && return
 
@@ -128,6 +137,12 @@ main() {
     return 0
   fi
   for svc in "${SERVICES[@]}"; do update_one "$svc"; done
+  if (( ${#RETRY[@]} )); then
+    echo "Trying again: ${RETRY[*]}"
+    FINAL_PASS=true
+    sleep 60
+    for svc in "${RETRY[@]}"; do update_one "$svc"; done
+  fi
   vpn_ok || FAILED+=("VPN check after the updates")
   echo "Updated: ${UPDATED[*]:-none}. Failed: ${FAILED[*]:-none}."
   if (( ${#FAILED[@]} )); then
