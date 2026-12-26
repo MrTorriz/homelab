@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # sudo-notify.sh — Invoked by pam_exec.so in /etc/pam.d/sudo on session open.
-# Filters to interactive TTYs only (pts/* or tty[0-9]*) so cron/automation don't
-# spam alerts; resolves the actual command from /var/log/auth.log when available.
+# Interactive terminals only (pts/* or tty[0-9]*), so cron and automation stay
+# quiet. The operator's own sudo is logged; anyone else getting root is pushed.
+# Resolves the actual command from /var/log/auth.log when available.
 set -uo pipefail
 
 [ "${PAM_TYPE:-}" = "open_session" ] || exit 0
@@ -19,6 +20,11 @@ case "$TTY" in
   pts/*|tty[0-9]*) : ;;
   *) exit 0 ;;
 esac
+
+if [[ "$RUSER" == "${OPERATOR:-admin}" ]]; then
+  logger -t sudo-notify "sudo by $RUSER on $TTY"
+  exit 0
+fi
 
 CMD=$(tail -100 /var/log/auth.log 2>/dev/null \
   | grep "sudo:.*${RUSER}.*COMMAND=" | tail -1 \

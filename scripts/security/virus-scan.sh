@@ -1,38 +1,57 @@
 #!/usr/bin/env bash
-# virus-scan.sh — Weekly virus/rootkit scan with rkhunter and chkrootkit.
-# Requires: rkhunter and/or chkrootkit installed; ${LOG_DIR}; ${NTFY_URL} (optional).
-# Sends a high-priority ntfy alert on any finding.
+# virus-scan.sh — weekly rootkit scan with rkhunter and chkrootkit.
+#
+# Findings push at once. Warnings only go to the log and the status file, which
+# the weekly digest reads: rkhunter warns about every updated package.
+# Requires: root, rkhunter and/or chkrootkit, ${LOG_DIR}.
 set -uo pipefail
 . "$(dirname "$0")/../lib.sh"
 
 LOG_DIR="${LOG_DIR:-$HOME/logs}"
-LOG="${LOG_DIR}/virus_scan.log"
+LOG="$LOG_DIR/virus_scan.log"
+STATUS_FILE="$LOG_DIR/virus_scan.status"
 DATE=$(date '+%Y-%m-%d %H:%M')
-FOUND=0
-
 mkdir -p "$LOG_DIR"
-echo "=== Virus scan $DATE ===" >> "$LOG"
 
-if command -v rkhunter &>/dev/null; then
-    rkhunter --check --skip-keypress --quiet --logfile "$LOG" 2>&1
-    if grep -qE "Warning|Infected" "$LOG"; then
-        FOUND=1
-    fi
+# Only this run is judged. Searching the accumulated log would let one old
+# finding raise the alarm every week from then on.
+RK_LOG=$(mktemp) && CK_LOG=$(mktemp) || exit 1
+trap 'rm -f -- "$RK_LOG" "$CK_LOG"' EXIT
+warnings=0 rootkits=0 infected=0 scanners=0
+
+if command -v rkhunter >/dev/null; then
+  rkhunter --check --skip-keypress --quiet --logfile "$RK_LOG" >/dev/null 2>&1
+  # grep -c prints 0 and exits 1 on no match, so no "|| echo 0" here.
+  warnings=$(grep -cE '^\[[0-9:]+\] Warning:' "$RK_LOG")
+  rootkits=$(sed -nE 's/.*Possible rootkits: *([0-9]+).*/\1/p' "$RK_LOG" | tail -1)
+  scanners=$((scanners + 1))
 fi
 
-if command -v chkrootkit &>/dev/null; then
-    CK=$(chkrootkit 2>&1)
-    echo "$CK" >> "$LOG"
-    if grep -qiE "INFECTED|Vulnerable" <<<"$CK"; then
-        FOUND=1
-    fi
+if command -v chkrootkit >/dev/null; then
+  chkrootkit > "$CK_LOG" 2>&1
+  # Case-sensitive on purpose: a clean check prints "not infected", a finding
+  # prints "INFECTED". With -i every healthy line counts as an infection.
+  infected=$(grep -cE 'INFECTED|Vulnerable' "$CK_LOG")
+  scanners=$((scanners + 1))
 fi
 
-if [ "$FOUND" -eq 1 ]; then
-    ntfy_send "Virus scan: suspicious findings" \
-      "Check $LOG for details." "high" "warning"
+{
+  echo "=== Virus scan $DATE ==="
+  cat "$RK_LOG" "$CK_LOG"
+} >> "$LOG"
+
+found=$(( ${rootkits:-0} + infected ))
+if (( scanners == 0 )); then
+  status="$DATE | NOT RUN: neither rkhunter nor chkrootkit is installed"
+  ntfy_send "Virus scan did not run" "Neither rkhunter nor chkrootkit is installed." high warning
+elif (( found > 0 )); then
+  status="$DATE | $found FINDING(S)"
+  ntfy_send "Virus scan: $found finding(s)" "Check $LOG now." urgent rotating_light,biohazard
+elif (( warnings > 0 )); then
+  status="$DATE | $warnings warning(s), 0 findings"
 else
-    echo "No findings." >> "$LOG"
+  status="$DATE | clean"
 fi
+echo "$status" | tee -a "$LOG" > "$STATUS_FILE"
 
-log_rotate "$LOG" 500
+log_rotate "$LOG" 2000
