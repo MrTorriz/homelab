@@ -1,18 +1,18 @@
 # Homepage configuration
 
-[Homepage](https://gethomepage.dev) is the entry-point dashboard: 28 service cards, live widget data and container status for the whole stack on one screen. Container status and per-container CPU/memory come through the read-only `docker-socket-proxy` on the `socket-ro` network; Homepage never mounts the Docker socket.
+[Homepage](https://gethomepage.dev) is the entry-point dashboard: 30 service cards, live widget data and container status for the whole stack on one screen. Container status and per-container CPU/memory come through the read-only `docker-socket-proxy` on the `socket-ro` network; Homepage never mounts the Docker socket.
 
 <p align="center">
-  <img src="../docs/img/homepage-public.png" alt="Homepage dashboard on a dark circuit-board background — logo, date, clock, weather and uptime above a combined CPU, RAM and disk panel; Network, System and Media columns; Media Management and Shortcuts rows below" width="900"/>
+  <img src="../docs/img/homepage-public.png" alt="Homepage dashboard on a dark circuit-board background: logo, uptime, date, clock and weather beside a combined CPU, RAM and disk panel, then Network, System and Media columns, Media Management and twelve shortcuts" width="900"/>
   <br/>
-  <sub>Homepage — sanitized capture of the live dashboard. The weather location and two shortcut labels are generalized; the MSERVER display name is deliberately retained.</sub>
+  <sub>Sanitized capture of the live dashboard, 2026-12-26. The weather location and two shortcut labels are generalized; the MSERVER display name is kept on purpose.</sub>
 </p>
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `services.yaml` | The 28 service cards and their widgets, grouped Network · System · Media · Media Management · Shortcuts |
+| `services.yaml` | The 30 service cards and their widgets, grouped Network · System · Media · Media Management · Shortcuts |
 | `widgets.yaml` | Header: logo, date, clock, weather, CPU/RAM, one combined disk panel, Google search |
 | `settings.yaml` | Layout (three main columns, two full-width row groups), dark theme, dot status, quick launch |
 | `docker.yaml` | Docker connection through the read-only socket proxy |
@@ -27,7 +27,7 @@ Grouped by mental model rather than alphabetically, most-checked first:
 
 - **Network · System · Media** — three main columns. What keeps the lights on (AdGuard Home, Nginx Proxy Manager, the Cloudflare tunnel with live connection count, Speedtest Tracker), the box itself (Portainer, Nextcloud, Grafana GPU power and temperature, Scrutiny SMART summary), and what gets consumed (Jellyfin, qBittorrent, Audiobookshelf, Immich).
 - **Media Management** — full-width row, three columns: Seerr, Radarr, Sonarr, Bazarr, Prowlarr, Tdarr.
-- **Shortcuts** — full-width row of ten compact links in a 5 × 2 grid: ntfy, GitHub, router, Glance, IT-Tools, the GNS3 lab server, draw.io, Dozzle, Lidarr and Uptime Kuma.
+- **Shortcuts** — full-width group of twelve compact links, 6 × 2 on a wide screen and 4 × 3 on a narrower one: ntfy, GitHub, the UniFi gateway, Glance, IT-Tools, the GNS3 lab server, draw.io, Dozzle, Lidarr, Uptime Kuma, Loki (log search in Grafana) and Alloy.
 
 The header packs CPU load, free RAM and all three filesystems (system SSD, storage HDD, media HDD) into one low panel. Disk bars stay neutral until a filesystem passes 95 % used; that is the only point at which colour is meant to draw the eye.
 

@@ -1,4 +1,4 @@
-# Homepage services — mirrors the live dashboard (2026-10-31): 28 cards in
+# Homepage services — mirrors the live dashboard (2026-12-26): 30 cards in
 # five groups. Domains are replaced by `example.com`, the host address by
 # `${LAN_IP}` and the gateway by `${GATEWAY_IP}`; personal cards are removed.
 #
@@ -14,7 +14,7 @@
         href: https://adguard.example.com
         container: adguardhome
         server: my-docker
-        description: DNS filtering & ad blocking
+        description: DNS & ad blocking
         widget:
           type: adguard
           url: http://${LAN_IP}:3000
@@ -26,7 +26,7 @@
         href: https://npm.example.com
         container: npm
         server: my-docker
-        description: Reverse proxy & SSL certs
+        description: Reverse proxy & SSL
         widget:
           type: npm
           url: http://npm:81
@@ -38,7 +38,7 @@
         href: https://one.dash.cloudflare.com
         container: cloudflared
         server: my-docker
-        description: Tunnel & Zero Trust access
+        description: Tunnel & Zero Trust
         widget:
           # Tunnel status and live connection count straight from the
           # Cloudflare API, with a read-only API token.
@@ -78,7 +78,7 @@
         href: https://portainer.example.com
         container: portainer
         server: my-docker
-        description: Container management
+        description: Containers
         widget:
           type: portainer
           url: http://portainer:9000
@@ -90,7 +90,7 @@
         href: https://cloud.example.com
         container: nextcloud
         server: my-docker
-        description: Laptop, phone & server sync
+        description: Files & sync
         widget:
           # Separate read-only serverinfo token, never the admin password.
           type: nextcloud
@@ -220,7 +220,7 @@
         href: https://radarr.example.com
         container: radarr
         server: my-docker
-        description: Missing & import status
+        description: Movies & imports
         widget:
           type: radarr
           url: http://radarr:7878
@@ -232,7 +232,7 @@
         href: https://sonarr.example.com
         container: sonarr
         server: my-docker
-        description: Episodes & import status
+        description: Series & imports
         widget:
           type: sonarr
           url: http://sonarr:8989
@@ -244,7 +244,7 @@
         href: https://bazarr.example.com
         container: bazarr
         server: my-docker
-        description: Configured subtitle needs
+        description: Subtitles
         widget:
           type: bazarr
           url: http://bazarr:6767
@@ -266,13 +266,13 @@
         href: https://tdarr.example.com
         container: tdarr
         server: my-docker
-        description: Transcode & health checks
+        description: Transcoding
         widget:
           type: tdarr
           url: http://tdarr:8265
           fields: ["queue", "errored"]
 
-# Row group, five columns: ten compact shortcuts in a 5 × 2 grid
+# Row group: twelve compact shortcuts, 6 × 2 or 4 × 3 depending on the width
 - Shortcuts:
     - Ntfy:
         icon: ntfy.png
@@ -285,11 +285,11 @@
         href: https://github.com
         description: Code & public repos
         siteMonitor: https://github.com
-    - Router:
-        icon: mdi-router-wireless
-        href: https://router.example.com
-        description: ISP gateway
-        # ICMP reachability rather than HTTP: the router UI uses a
+    - UniFi:
+        icon: unifi.png
+        href: https://${GATEWAY_IP}
+        description: Gateway & Wi-Fi
+        # ICMP reachability rather than HTTP: the gateway's UI uses a
         # self-signed certificate.
         ping: ${GATEWAY_IP}
     - Glance:
@@ -337,3 +337,16 @@
         container: uptime-kuma
         server: my-docker
         description: Service uptime & history
+    - Loki:
+        # Loki has no interface of its own; both cards open Grafana's log search.
+        icon: loki.png
+        href: https://grafana.example.com/a/grafana-lokiexplore-app/explore
+        container: loki
+        server: my-docker
+        description: Log search
+    - Alloy:
+        icon: alloy.png
+        href: https://grafana.example.com/a/grafana-lokiexplore-app/explore/service/alloy/logs
+        container: alloy
+        server: my-docker
+        description: Log collector
