@@ -1,0 +1,80 @@
+// Alloy: ships journald and container logs to Loki.
+// Docker is read through the read-only socket proxy, never the socket itself.
+logging {
+  level = "warn"
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+  external_labels = { host = "homelab" }
+}
+
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+  rule {
+    source_labels = ["__journal_priority_keyword"]
+    target_label  = "level"
+  }
+  rule {
+    source_labels = ["__journal_syslog_identifier"]
+    target_label  = "identifier"
+  }
+}
+
+loki.source.journal "system" {
+  path          = "/var/log/journal"
+  max_age       = "24h"
+  relabel_rules = loki.relabel.journal.rules
+  labels        = { job = "journal" }
+  forward_to    = [loki.write.loki.receiver]
+}
+
+discovery.docker "containers" {
+  host = "tcp://docker-proxy:2375"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "tcp://docker-proxy:2375"
+  targets    = discovery.relabel.containers.output
+  labels     = { job = "docker" }
+  forward_to = [loki.process.containers.receiver]
+}
+
+loki.process "containers" {
+  // The socket proxy closes a quiet log stream after 10 minutes. On reconnect the
+  // last lines are sent again, and Loki rejects them if the stream has moved on or
+  // if they are older than 7 days. 24 h is the same limit as for the journal above.
+  stage.drop {
+    older_than          = "24h"
+    drop_counter_reason = "too_old"
+  }
+
+  // The WARP client looks for D-Bus, which the container does not have:
+  // 2,400 lines an hour that say nothing.
+  stage.match {
+    selector = "{container=\"cloudflare-egress\"}"
+
+    stage.drop {
+      expression          = "network_info::linux::power_notifier"
+      drop_counter_reason = "no_dbus"
+    }
+  }
+  forward_to = [loki.write.loki.receiver]
+}
